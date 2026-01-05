@@ -25,6 +25,7 @@ jobs:
 
       - name: Build
         run: |
+          cd ./backend
           APP_NAME="RSS-Tracker"
           OUTPUT="${APP_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}"
           if [ "${{ matrix.goos }}" = "windows" ]; then
