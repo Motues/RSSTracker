@@ -1,0 +1,165 @@
+package handler
+
+import (
+	"log"
+	"net/http"
+	"rss-tracker-backend/config"
+	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/service"
+	"rss-tracker-backend/utils"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type Handler struct {
+	DB     *gorm.DB
+	Config *config.Config
+}
+
+func (h *Handler) Login(c *gin.Context) {
+	var json struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+
+	// 1. 检查 JSON 绑定
+	if err := c.ShouldBindJSON(&json); err != nil {
+		log.Printf("[Login Error] JSON binding failed: %v", err) // 记录详细报错
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid request format"})
+		return
+	}
+
+	log.Printf("[Login Attempt] User: %s, Expected User: %s", json.Username, h.Config.AppUsername)
+
+	// 2. 检查凭据
+	if json.Username != h.Config.AppUsername || json.Password != h.Config.AppPassword {
+		log.Printf("[Login Error] Credentials mismatch for user: %s", json.Username)
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid username or password"})
+		return
+	}
+
+	token, err := utils.GenerateToken(json.Username, h.Config.JWTSecret)
+	if err != nil {
+		log.Printf("[Login Error] Token generation failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal error"})
+		return
+	}
+
+	log.Printf("[Login Success] User: %s", json.Username)
+	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Login successfully", "token": token})
+}
+
+func (h *Handler) GetFeeds(c *gin.Context) {
+	var feeds []database.Feed
+	h.DB.Find(&feeds)
+	c.JSON(http.StatusOK, gin.H{"code": 200, "data": feeds})
+}
+
+func (h *Handler) AddFeed(c *gin.Context) {
+	var json struct {
+		URL string `json:"url"`
+	}
+	if err := c.ShouldBindJSON(&json); err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "Invalid URL"})
+		return
+	}
+	feed := database.Feed{URL: json.URL}
+	if err := h.DB.Create(&feed).Error; err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "Feed already exists"})
+		return
+	}
+	go service.FetchAndSync(h.DB, &feed) // 异步首次抓取
+	c.JSON(200, gin.H{"code": 200, "message": "Feed added successfully"})
+}
+
+func (h *Handler) GetArticles(c *gin.Context) {
+	feedID := c.Query("feed_id")
+	readStatus := c.DefaultQuery("read_status", "unread")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "10"))
+
+	query := h.DB.Model(&database.Article{})
+	if feedID != "" {
+		query = query.Where("feed_id = ?", feedID)
+	}
+	if readStatus == "unread" {
+		query = query.Where("is_read = ?", false)
+	}
+
+	var total int64
+	query.Count(&total)
+
+	var articles []database.Article
+	query.Offset((page - 1) * size).Limit(size).Order("pub_date desc").Find(&articles)
+
+	c.JSON(200, gin.H{
+		"code": 200,
+		"data": gin.H{
+			"total_articles": total,
+			"articles":       articles,
+			"current_page":   page,
+			"total_pages":    int(total/int64(size)) + 1,
+		},
+	})
+}
+
+func (h *Handler) MarkRead(c *gin.Context) {
+	id := c.Param("id")
+	var article database.Article
+	if err := h.DB.First(&article, id).Error; err == nil && !article.IsRead {
+		h.DB.Model(&article).Update("is_read", true)
+		h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).Update("unread_count", gorm.Expr("unread_count - ?", 1))
+	}
+	c.JSON(200, gin.H{"code": 200, "message": "Article marked as read"})
+}
+
+func (h *Handler) MarkUnread(c *gin.Context) {
+	id := c.Param("id")
+	var article database.Article
+	if err := h.DB.First(&article, id).Error; err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "Article not found"})
+		return
+	}
+	
+	if !article.IsRead {
+		// 如果文章已经是未读状态，无需更新
+		c.JSON(200, gin.H{"code": 200, "message": "Article is already unread"})
+		return
+	}
+	
+	// 标记文章为未读
+	h.DB.Model(&article).Update("is_read", false)
+	// 更新订阅的未读数
+	h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).Update("unread_count", gorm.Expr("unread_count + ?", 1))
+	c.JSON(200, gin.H{"code": 200, "message": "Article marked as unread"})
+}
+
+func (h *Handler) DeleteFeed(c *gin.Context) {
+	id := c.Param("id")
+	if err := h.DB.Delete(&database.Feed{}, id).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Failed to delete feed"})
+		return
+	}
+	if err := h.DB.Delete(&database.Article{}, "feed_id = ?", id).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Failed to delete articles"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Feed deleted successfully"})
+}
+
+func (h *Handler) ManualFetch(c *gin.Context) {
+	var feeds []database.Feed
+	if err := h.DB.Find(&feeds).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Failed to fetch feeds"})
+		return
+	}
+
+	for _, f := range feeds {
+		// 开启协程异步抓取
+		go service.FetchAndSync(h.DB, &f)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Fetch completed"})
+}
