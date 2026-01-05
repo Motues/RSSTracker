@@ -1,0 +1,74 @@
+package main
+
+import (
+	"net/http"
+	"path/filepath"
+	"rss-tracker-backend/api/handler"
+	"rss-tracker-backend/api/middleware"
+	"rss-tracker-backend/config"
+	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/timer"
+	"rss-tracker-backend/utils"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+func main() {
+
+	utils.InitLogger() // 日志初始化
+
+	cfg := config.LoadConfig() // 获取环境变量
+
+	database.InitDB(cfg) // 初始化数据库
+
+	timer.InitTimer(database.DB) // 设置定时任务
+
+	// 4. 设置路由与处理器
+	h := &handler.Handler{
+		DB:     database.DB,
+		Config: cfg, // 传递配置以便在 Login 中校验用户名密码
+	}
+
+	r := gin.Default()
+
+	// 1. 跨域配置 (如果是同域部署，生产环境其实可以关闭)
+	r.Use(middleware.CORSMiddleware())
+
+	// 2. API 路由分组
+	api := r.Group("/api")
+	{
+		api.POST("/login", h.Login)
+
+		auth := api.Group("/")
+		auth.Use(middleware.AuthMiddleware(cfg.JWTSecret))
+		{
+			auth.POST("/feeds", h.AddFeed)
+			auth.GET("/feeds", h.GetFeeds)
+			auth.DELETE("/feeds/:id", h.DeleteFeed)
+			auth.GET("/articles", h.GetArticles)
+			auth.PATCH("/articles/:id/read", h.MarkRead)
+			auth.PATCH("/articles/:id/unread", h.MarkUnread)
+			auth.GET("/fetch", h.ManualFetch)
+		}
+	}
+
+	// 3. 托管前端静态文件
+	// 注意：r.Static 会优先匹配文件，如果文件存在则返回
+	r.Static("/assets", filepath.Join(cfg.StaticPath, "assets")) // Vite 默认打包后的资源目录
+	r.StaticFile("/favicon.ico", filepath.Join(cfg.StaticPath, "favicon.ico"))
+
+	// 4. 处理 SPA 路由兼容性 (History 模式)
+	// 如果请求的路径不是以 /api 开头，且没有匹配到静态文件，则统一返回 index.html
+	r.NoRoute(func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/api") {
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "API route not found"})
+			return
+		}
+		// 返回前端入口文件
+		c.File(filepath.Join(cfg.StaticPath, "index.html"))
+	})
+
+	r.Run(":14080")
+}
