@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	// _ "net/http/pprof"
 	"path/filepath"
 	"rss-tracker-backend/api/handler"
 	"rss-tracker-backend/api/middleware"
@@ -15,6 +16,12 @@ import (
 )
 
 func main() {
+
+	// go func() {
+	// 	http.ListenAndServe("0.0.0.0:6060", nil)
+	// }()
+
+	gin.SetMode(gin.ReleaseMode)
 
 	utils.InitLogger() // 日志初始化
 
