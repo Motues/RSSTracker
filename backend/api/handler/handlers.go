@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"encoding/xml"
+	"fmt"
 	"log"
 	"net/http"
 	"rss-tracker-backend/config"
@@ -8,10 +10,41 @@ import (
 	"rss-tracker-backend/internal/service"
 	"rss-tracker-backend/utils"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+// OPML 解析结构
+type opmlOutline struct {
+	XMLName xml.Name `xml:"outline"`
+	Type    string   `xml:"type,attr"`
+	Text    string   `xml:"text,attr"`
+	Title   string   `xml:"title,attr"`
+	XMLURL  string   `xml:"xmlUrl,attr"`
+	Outlines []opmlOutline `xml:"outline"`
+}
+
+type opmlBody struct {
+	Outlines []opmlOutline `xml:"outline"`
+}
+
+type opmlDoc struct {
+	Version string  `xml:"version,attr"`
+	Head    struct {
+		Title string `xml:"title"`
+	} `xml:"head"`
+	Body opmlBody `xml:"body"`
+}
+
+func xmlEscape(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	s = strings.ReplaceAll(s, `"`, "&quot;")
+	return s
+}
 
 type Handler struct {
 	DB     *gorm.DB
@@ -147,6 +180,92 @@ func (h *Handler) DeleteFeed(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Feed deleted successfully"})
+}
+
+func (h *Handler) ExportFeeds(c *gin.Context) {
+	var feeds []database.Feed
+	h.DB.Find(&feeds)
+
+	c.Header("Content-Type", "application/xml; charset=utf-8")
+	c.Header("Content-Disposition", "attachment; filename=rss-subscriptions.opml")
+
+	var buf strings.Builder
+	buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>RSS Subscriptions</title>
+  </head>
+  <body>`)
+	for _, feed := range feeds {
+		title := xmlEscape(feed.Title)
+		url := xmlEscape(feed.URL)
+		buf.WriteString(fmt.Sprintf(`
+    <outline text="%s" title="%s" type="rss" xmlUrl="%s"/>`, title, title, url))
+	}
+	buf.WriteString(`
+  </body>
+</opml>`)
+
+	c.String(http.StatusOK, buf.String())
+}
+
+// collectOpmlURLs 递归收集 OPML outline 中的 RSS 订阅链接
+func collectOpmlURLs(outlines []opmlOutline) []string {
+	var urls []string
+	for _, o := range outlines {
+		if o.Type == "rss" && o.XMLURL != "" {
+			urls = append(urls, o.XMLURL)
+		}
+		urls = append(urls, collectOpmlURLs(o.Outlines)...)
+	}
+	return urls
+}
+
+func (h *Handler) ImportFeeds(c *gin.Context) {
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "请上传 OPML 文件"})
+		return
+	}
+
+	f, err := file.Open()
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "无法读取文件"})
+		return
+	}
+	defer f.Close()
+
+	var doc opmlDoc
+	if err := xml.NewDecoder(f).Decode(&doc); err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "OPML 格式解析失败"})
+		return
+	}
+
+	urls := collectOpmlURLs(doc.Body.Outlines)
+	if len(urls) == 0 {
+		c.JSON(400, gin.H{"code": 400, "message": "未找到 RSS 订阅链接"})
+		return
+	}
+
+	var imported, skipped int
+	for _, url := range urls {
+		feed := database.Feed{URL: url}
+		if err := h.DB.Create(&feed).Error; err != nil {
+			skipped++
+			continue
+		}
+		go service.FetchAndSync(h.DB, &feed)
+		imported++
+	}
+
+	c.JSON(200, gin.H{
+		"code":    200,
+		"message": fmt.Sprintf("导入完成: 成功 %d 个, 跳过 %d 个（已存在）", imported, skipped),
+		"data": gin.H{
+			"imported": imported,
+			"skipped":  skipped,
+		},
+	})
 }
 
 func (h *Handler) ManualFetch(c *gin.Context) {

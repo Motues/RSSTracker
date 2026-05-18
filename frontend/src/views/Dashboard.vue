@@ -1,0 +1,342 @@
+<template>
+  <div class="flex h-screen bg-white relative overflow-hidden">
+
+    <div v-if="isSidebarOpen" @click="isSidebarOpen = false"
+         class="fixed inset-0 bg-black bg-opacity-50 z-20 md:hidden transition-opacity"></div>
+
+    <aside :class="['w-64 bg-gray-50 border-r border-gray-200 flex flex-col z-30 sidebar-transition absolute h-full md:static transform',
+                    isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0']">
+
+      <div class="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50 sticky top-0">
+        <span class="font-bold text-gray-700">订阅 ({{ feeds.length }})</span>
+        <div class="flex items-center">
+          <button @click="showAddModal = true" class="text-blue-600 hover:text-blue-800 p-1 rounded hover:bg-blue-100 transition mr-1" title="添加订阅">
+            <i class="ph ph-plus-circle text-xl"></i>
+          </button>
+          <button @click="exportFeeds" class="text-green-600 hover:text-green-800 p-1 rounded hover:bg-green-100 transition mr-1" title="导出 OPML">
+            <i class="ph ph-download-simple text-xl"></i>
+          </button>
+          <button @click="$refs.opmlInput.click()" class="text-orange-600 hover:text-orange-800 p-1 rounded hover:bg-orange-100 transition" title="导入 OPML">
+            <i class="ph ph-upload-simple text-xl"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2">
+        <div @click="selectFeed(null)"
+             :class="['cursor-pointer p-3 rounded-md mb-2 flex items-center transition-colors',
+                      selectedFeedId === null ? 'bg-blue-100 text-blue-700 font-medium' : 'hover:bg-gray-200 text-gray-700']">
+          <i class="ph ph-list-dashes mr-3 text-lg"></i>
+          <span>全部文章</span>
+        </div>
+
+        <hr class="border-t border-gray-300 my-2 mx-1">
+
+        <div v-if="feeds.length === 0" class="text-center text-gray-400 text-sm mt-4">暂无订阅源</div>
+
+        <div v-for="feed in feeds" :key="feed.id"
+             @click="selectFeed(feed.id)"
+             :class="['group flex justify-between items-center p-3 rounded-md mb-1 cursor-pointer transition-colors',
+                      selectedFeedId === feed.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 text-gray-700']">
+          <div class="flex items-center overflow-hidden w-full">
+            <div class="truncate text-sm flex-1" :title="feed.title || feed.url">{{ feed.title || 'Unknown Feed' }}</div>
+            <span v-if="feed.unread_count > 0"
+                  :class="['ml-2 text-xs px-1.5 rounded-full min-w-[1.2rem] text-center', selectedFeedId === feed.id ? 'bg-white text-blue-600' : 'bg-blue-100 text-blue-600']">
+                  {{ feed.unread_count }}
+            </span>
+          </div>
+          <button @click.stop="deleteFeed(feed.id)"
+                  :class="['md:opacity-0 md:group-hover:opacity-100 p-1 rounded transition shrink-0 ml-2', selectedFeedId === feed.id ? 'hover:bg-blue-700 text-white' : 'hover:bg-gray-300 text-gray-500']">
+            <i class="ph ph-trash"></i>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="flex-1 flex flex-col h-full bg-gray-100 w-full">
+      <header class="bg-white p-3 md:p-4 border-b border-gray-200 flex justify-between items-center shadow-sm z-10 sticky top-0">
+        <div class="flex items-center gap-3 overflow-hidden">
+          <button @click="isSidebarOpen = true" class="md:hidden text-gray-600 hover:text-blue-600 p-1">
+            <i class="ph ph-list text-2xl"></i>
+          </button>
+          <h2 class="text-lg font-bold text-gray-800 truncate">
+            {{ currentFeedTitle }}
+          </h2>
+        </div>
+
+        <div class="flex items-center space-x-2 shrink-0">
+          <div class="flex bg-gray-100 rounded-lg p-1">
+            <button @click="setFilter('unread')"
+                    :class="['px-2 md:px-3 py-1 text-xs md:text-sm rounded-md transition', filterStatus === 'unread' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500 hover:text-gray-700']">
+              未读
+            </button>
+            <button @click="setFilter('all')"
+                    :class="['px-2 md:px-3 py-1 text-xs md:text-sm rounded-md transition', filterStatus === 'all' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500 hover:text-gray-700']">
+              所有
+            </button>
+          </div>
+
+          <div class="h-5 w-px bg-gray-300 mx-1 hidden sm:block"></div>
+
+          <button @click="triggerFetch" :disabled="fetching" class="flex items-center text-gray-600 hover:text-blue-600 px-2 py-1 rounded hover:bg-gray-50">
+            <i :class="['ph ph-arrows-clockwise text-xl md:mr-1', fetching ? 'animate-spin' : '']"></i>
+            <span class="text-sm hidden md:inline">更新</span>
+          </button>
+          <button @click="logout" class="flex items-center text-gray-600 hover:text-red-600 px-2 py-1 rounded hover:bg-gray-50">
+            <i class="ph ph-sign-out text-xl md:mr-1"></i>
+            <span class="text-sm hidden md:inline">登出</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="flex-1 overflow-y-auto p-3 md:p-6" id="article-container">
+        <div v-if="articlesLoading && articles.length === 0" class="flex justify-center mt-10">
+          <i class="ph ph-spinner animate-spin text-3xl text-blue-500"></i>
+        </div>
+
+        <div v-else-if="articles.length === 0" class="text-center text-gray-500 mt-20">
+          <i class="ph ph-newspaper text-4xl mb-2"></i>
+          <p>没有找到相关文章</p>
+        </div>
+
+        <div v-else class="grid grid-cols-1 gap-3 md:gap-4 max-w-4xl mx-auto">
+          <div v-for="article in articles" :key="article.id"
+               @click="openArticle(article)"
+               :class="['p-4 rounded-lg border shadow-sm cursor-pointer active:bg-gray-50 transition-all bg-white border-gray-200 relative',
+                        article.is_read ? 'opacity-60 bg-gray-50' : 'bg-white border-l-4 border-l-blue-500']">
+
+            <div class="flex flex-col md:flex-row md:justify-between md:items-start mb-2 gap-1">
+              <h3 :class="['text-base md:text-lg font-bold leading-snug', article.is_read ? 'text-gray-500' : 'text-gray-800']">
+                {{ article.title }}
+              </h3>
+              <span class="text-xs text-gray-400 whitespace-nowrap">{{ formatDate(article.pub_date) }}</span>
+            </div>
+
+            <p class="text-gray-600 text-sm line-clamp-2 mb-3 break-words">
+              {{ stripHtml(article.description) }}
+            </p>
+
+            <div class="flex justify-between items-center text-xs text-gray-400">
+              <span class="truncate max-w-[150px]">From: {{ getFeedName(article.feed_id) }}</span>
+              <span class="flex items-center text-blue-500">
+                阅读 <i class="ph ph-arrow-square-out ml-1"></i>
+              </span>
+            </div>
+          </div>
+
+          <div class="flex justify-center mt-6 mb-10 pb-10 md:pb-0">
+            <div class="flex space-x-2">
+              <button @click="changePage(page - 1)" :disabled="page <= 1" class="px-3 py-1 text-sm bg-white border rounded disabled:opacity-50">上一页</button>
+              <span class="px-3 py-1 text-sm text-gray-600 flex items-center">{{ page }} / {{ totalPages }}</span>
+              <button @click="changePage(page + 1)" :disabled="page >= totalPages" class="px-3 py-1 text-sm bg-white border rounded disabled:opacity-50">下一页</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <input ref="opmlInput" type="file" accept=".opml,.xml" @change="importFeeds" class="hidden">
+
+    <div v-if="showAddModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-lg p-6 w-full max-w-md shadow-xl">
+        <h3 class="text-lg font-bold mb-4">添加 RSS 订阅源</h3>
+        <input v-model="newFeedUrl" type="text" placeholder="https://example.com/rss.xml" class="w-full px-3 py-2 border rounded mb-4 focus:ring-2 focus:ring-blue-500 outline-none">
+        <div class="flex justify-end space-x-2">
+          <button @click="showAddModal = false" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">取消</button>
+          <button @click="addFeed" :disabled="addLoading" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center">
+            <span v-if="addLoading" class="animate-spin mr-1"><i class="ph ph-spinner"></i></span>
+            添加
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import api from '../api'
+
+const router = useRouter()
+
+const isSidebarOpen = ref(false)
+const feeds = ref([])
+const articles = ref([])
+const selectedFeedId = ref(null)
+const filterStatus = ref('unread')
+const showAddModal = ref(false)
+const newFeedUrl = ref('')
+const addLoading = ref(false)
+const fetching = ref(false)
+const articlesLoading = ref(false)
+const page = ref(1)
+const pageSize = ref(10)
+const totalPages = ref(1)
+
+const currentFeedTitle = computed(() => {
+  if (selectedFeedId.value === null) return '全部文章'
+  const feed = feeds.value.find(f => f.id === selectedFeedId.value)
+  return feed ? feed.title : '未知订阅源'
+})
+
+const formatDate = (dateStr) => {
+  if (!dateStr) return ''
+  const date = new Date(dateStr)
+  return date.toLocaleDateString()
+}
+
+const stripHtml = (html) => {
+  if (!html) return ''
+  const tmp = document.createElement('DIV')
+  tmp.innerHTML = html
+  return tmp.textContent || tmp.innerText || ''
+}
+
+const getFeedName = (id) => {
+  const f = feeds.value.find(x => x.id === id)
+  return f ? f.title : 'Unknown'
+}
+
+const loadFeeds = async () => {
+  try {
+    const res = await api.get('/api/feeds')
+    if (res.data.code === 200) feeds.value = res.data.data
+  } catch (e) { console.error(e) }
+}
+
+const loadArticles = async () => {
+  articlesLoading.value = true
+  try {
+    const params = { page: page.value, size: pageSize.value, read_status: filterStatus.value }
+    if (selectedFeedId.value !== null) params.feed_id = selectedFeedId.value
+    const res = await api.get('/api/articles', { params })
+    if (res.data.code === 200) {
+      articles.value = res.data.data.articles
+      totalPages.value = res.data.data.total_pages
+    }
+  } catch (e) { console.error(e) }
+  finally { articlesLoading.value = false }
+}
+
+const addFeed = async () => {
+  if (!newFeedUrl.value) return
+  addLoading.value = true
+  try {
+    const res = await api.post('/api/feeds', { url: newFeedUrl.value })
+    if (res.data.code === 200) {
+      showAddModal.value = false
+      newFeedUrl.value = ''
+      await loadFeeds()
+      selectFeed(null)
+    } else { alert(res.data.message) }
+  } catch (e) { alert('添加失败') }
+  finally { addLoading.value = false }
+}
+
+const deleteFeed = async (id) => {
+  if (!confirm('确定删除?')) return
+  try {
+    const res = await api.delete(`/api/feeds/${id}`)
+    if (res.data.code === 200) {
+      if (selectedFeedId.value === id) selectedFeedId.value = null
+      await loadFeeds()
+      await loadArticles()
+    }
+  } catch (e) { alert('删除失败') }
+}
+
+const triggerFetch = async () => {
+  fetching.value = true
+  try {
+    await api.get('/api/fetch')
+    await loadFeeds()
+    await loadArticles()
+  } catch (e) { console.error(e) }
+  finally { fetching.value = false }
+}
+
+const exportFeeds = () => {
+  const token = localStorage.getItem('rss_token')
+  fetch(api.defaults.baseURL + '/api/feeds/export', {
+    headers: { Authorization: `Bearer ${token}` }
+  })
+    .then(res => res.blob())
+    .then(blob => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'rss-subscriptions.opml'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    })
+    .catch(() => alert('导出失败'))
+}
+
+const opmlInput = ref(null)
+
+const importFeeds = async (e) => {
+  const file = e.target.files[0]
+  if (!file) return
+  const formData = new FormData()
+  formData.append('file', file)
+  try {
+    const res = await api.post('/api/feeds/import', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    if (res.data.code === 200) {
+      alert(res.data.message)
+      await loadFeeds()
+      selectFeed(null)
+    } else {
+      alert(res.data.message)
+    }
+  } catch (err) {
+    alert('导入失败: ' + (err.response?.data?.message || err.message))
+  } finally {
+    e.target.value = ''
+  }
+}
+
+const openArticle = async (article) => {
+  window.open(article.link, '_blank')
+  if (!article.is_read) {
+    article.is_read = true
+    const feed = feeds.value.find(f => f.id === article.feed_id)
+    if (feed && feed.unread_count > 0) feed.unread_count--
+    try { await api.patch(`/api/articles/${article.id}/read`) } catch (e) {}
+  }
+}
+
+const selectFeed = (id) => {
+  selectedFeedId.value = id
+  page.value = 1
+  isSidebarOpen.value = false
+  loadArticles()
+}
+
+const setFilter = (status) => {
+  filterStatus.value = status
+  page.value = 1
+  loadArticles()
+}
+
+const changePage = (newPage) => {
+  if (newPage < 1 || newPage > totalPages.value) return
+  page.value = newPage
+  loadArticles()
+  document.getElementById('article-container')?.scrollTo(0, 0)
+}
+
+const logout = () => {
+  localStorage.removeItem('rss_token')
+  router.push('/login')
+}
+
+onMounted(() => {
+  loadFeeds()
+  loadArticles()
+})
+</script>
