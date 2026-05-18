@@ -57,6 +57,8 @@ func main() {
 			auth.PATCH("/articles/:id/read", h.MarkRead)
 			auth.PATCH("/articles/:id/unread", h.MarkUnread)
 			auth.GET("/fetch", h.ManualFetch)
+			auth.GET("/feeds/export", h.ExportFeeds)
+			auth.POST("/feeds/import", h.ImportFeeds)
 		}
 	}
 

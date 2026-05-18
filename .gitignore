@@ -24,3 +24,8 @@ log/
 
 # vscode setting folder
 .vscode/
+
+# AI Tools
+
+.claude/
+CLAUDE.md

@@ -3,26 +3,76 @@ package service
 import (
 	"crypto/md5"
 	"fmt"
+	"io"
+	"net/http"
 	"rss-tracker-backend/internal/database"
+	"time"
 
 	"github.com/mmcdole/gofeed"
 	"gorm.io/gorm"
 )
 
+// 共享 HTTP 客户端，带超时和连接复用
+var httpClient = &http.Client{
+	Timeout: 30 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:    20,
+		IdleConnTimeout: 60 * time.Second,
+	},
+}
+
 func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
-	fp := gofeed.NewParser()
-	parsedFeed, err := fp.ParseURL(feed.URL)
+	req, err := http.NewRequest("GET", feed.URL, nil)
 	if err != nil {
 		return err
 	}
 
-	// 更新 Feed 信息
+	// 条件请求：如果之前抓取过，添加 If-Modified-Since 头
+	// 服务端返回 304 时表示内容未变更，无需下载完整 XML
+	if !feed.LastFetch.IsZero() {
+		req.Header.Set("If-Modified-Since", feed.LastFetch.UTC().Format(http.TimeFormat))
+	}
+
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0)")
+	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	// 304 Not Modified：内容未变更，跳过本次同步
+	if resp.StatusCode == http.StatusNotModified {
+		return nil
+	}
+
+	// 非 200 响应视为错误
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	fp := gofeed.NewParser()
+	parsedFeed, err := fp.ParseString(string(body))
+	if err != nil {
+		return err
+	}
+
+	now := time.Now()
+
+	// 更新 Feed 信息及最后抓取时间
 	db.Model(feed).Updates(database.Feed{
 		Title:       parsedFeed.Title,
 		Description: parsedFeed.Description,
+		LastFetch:   now,
 	})
 
-	// 判断是否是首次同步（可以通过检查是否有已存在的文章来判断）
+	// 判断是否是首次同步
 	var existingArticleCount int64
 	db.Model(&database.Article{}).Where("feed_id = ?", feed.ID).Count(&existingArticleCount)
 	isFirstSync := existingArticleCount == 0
@@ -30,7 +80,6 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 	for _, item := range parsedFeed.Items {
 		guid := item.GUID
 		if guid == "" {
-			// 使用标题和链接的组合来生成更可靠的唯一标识符
 			identifier := item.Title + item.Link
 			if item.Published != "" {
 				identifier += item.Published
@@ -39,16 +88,13 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 		}
 
 		var article database.Article
-		err := db.Where("guid = ?", guid).First(&article).Error
-		if err == gorm.ErrRecordNotFound {
+		db.Where("guid = ?", guid).Limit(1).Find(&article)
+		if article.ID == 0 {
 			pubDate := item.PublishedParsed
 			if pubDate == nil {
-				// 如果没有解析到发布日期，则设为当前时间
-				now := db.NowFunc()
 				pubDate = &now
 			}
 
-			// 根据是否是首次同步来决定是否标记为已读
 			isRead := isFirstSync
 
 			newArticle := database.Article{
@@ -58,11 +104,10 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 				Link:        item.Link,
 				Description: item.Description,
 				PubDate:     *pubDate,
-				IsRead:      isRead, // 设置阅读状态
+				IsRead:      isRead,
 			}
 			db.Create(&newArticle)
 
-			// 只有非首次同步时才增加未读计数
 			if !isFirstSync {
 				db.Model(feed).Update("unread_count", gorm.Expr("unread_count + ?", 1))
 			}
