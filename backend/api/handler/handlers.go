@@ -182,6 +182,41 @@ func (h *Handler) DeleteFeed(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Feed deleted successfully"})
 }
 
+func (h *Handler) UpdateFeed(c *gin.Context) {
+	id := c.Param("id")
+	var json struct {
+		URL string `json:"url"`
+	}
+	if err := c.ShouldBindJSON(&json); err != nil {
+		c.JSON(400, gin.H{"code": 400, "message": "Invalid URL"})
+		return
+	}
+
+	var feed database.Feed
+	if err := h.DB.First(&feed, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Feed not found"})
+		return
+	}
+
+	// 检查新 URL 是否与其他 feed 冲突
+	var count int64
+	h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", json.URL, id).Count(&count)
+	if count > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "URL already exists"})
+		return
+	}
+
+	// 更新 URL 并重置失败状态，下次抓取时会用新 URL
+	// 注意：必须用 map 传零值，struct 的 Updates 会跳过零值字段
+	h.DB.Model(&feed).Updates(map[string]interface{}{
+		"url":        json.URL,
+		"fail_count": 0,
+		"is_failed":  false,
+	})
+
+	c.JSON(200, gin.H{"code": 200, "message": "Feed updated successfully"})
+}
+
 func (h *Handler) ExportFeeds(c *gin.Context) {
 	var feeds []database.Feed
 	h.DB.Find(&feeds)

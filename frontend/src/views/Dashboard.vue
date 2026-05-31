@@ -39,16 +39,25 @@
              :class="['group flex justify-between items-center p-3 rounded-md mb-1 cursor-pointer transition-colors',
                       selectedFeedId === feed.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 text-gray-700']">
           <div class="flex items-center overflow-hidden w-full">
-            <div class="truncate text-sm flex-1" :title="feed.title || feed.url">{{ feed.title || 'Unknown Feed' }}</div>
+            <div class="truncate text-sm flex-1 flex items-center" :title="feed.title || feed.url">
+              <i v-if="feed.is_failed" class="ph ph-warning-circle text-red-500 shrink-0 mr-1" title="该订阅源连续获取失败，请检查链接"></i>
+              <span>{{ feed.title || 'Unknown Feed' }}</span>
+            </div>
             <span v-if="feed.unread_count > 0"
                   :class="['ml-2 text-xs px-1.5 rounded-full min-w-[1.2rem] text-center', selectedFeedId === feed.id ? 'bg-white text-blue-600' : 'bg-blue-100 text-blue-600']">
                   {{ feed.unread_count }}
             </span>
           </div>
-          <button @click.stop="deleteFeed(feed.id)"
-                  :class="['md:opacity-0 md:group-hover:opacity-100 p-1 rounded transition shrink-0 ml-2', selectedFeedId === feed.id ? 'hover:bg-blue-700 text-white' : 'hover:bg-gray-300 text-gray-500']">
-            <i class="ph ph-trash"></i>
-          </button>
+          <div class="flex items-center shrink-0 ml-2">
+            <button @click.stop="showEditFeed(feed)"
+                    :class="['p-1 rounded transition', selectedFeedId === feed.id ? 'md:opacity-0 md:group-hover:opacity-100 hover:bg-blue-700 text-white' : 'md:opacity-0 md:group-hover:opacity-100 hover:bg-gray-300 text-gray-500']">
+              <i class="ph ph-pencil-simple"></i>
+            </button>
+            <button @click.stop="deleteFeed(feed.id)"
+                    :class="['p-1 rounded transition', selectedFeedId === feed.id ? 'hover:bg-blue-700 text-white' : 'md:opacity-0 md:group-hover:opacity-100 hover:bg-gray-300 text-gray-500']">
+              <i class="ph ph-trash"></i>
+            </button>
+          </div>
         </div>
       </div>
     </aside>
@@ -150,6 +159,21 @@
         </div>
       </div>
     </div>
+
+    <div v-if="showEditModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-lg p-6 w-full max-w-md shadow-xl">
+        <h3 class="text-lg font-bold mb-4">修改订阅链接</h3>
+        <div class="text-sm text-gray-500 mb-3 truncate" :title="editingFeed?.title">当前订阅：{{ editingFeed?.title || 'Unknown Feed' }}</div>
+        <input v-model="editFeedUrl" type="text" placeholder="https://example.com/rss.xml" class="w-full px-3 py-2 border rounded mb-4 focus:ring-2 focus:ring-blue-500 outline-none">
+        <div class="flex justify-end space-x-2">
+          <button @click="showEditModal = false" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">取消</button>
+          <button @click="updateFeed" :disabled="editLoading" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center">
+            <span v-if="editLoading" class="animate-spin mr-1"><i class="ph ph-spinner"></i></span>
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -168,6 +192,10 @@ const filterStatus = ref('unread')
 const showAddModal = ref(false)
 const newFeedUrl = ref('')
 const addLoading = ref(false)
+const showEditModal = ref(false)
+const editFeedUrl = ref('')
+const editingFeed = ref(null)
+const editLoading = ref(false)
 const fetching = ref(false)
 const articlesLoading = ref(false)
 const page = ref(1)
@@ -244,6 +272,33 @@ const deleteFeed = async (id) => {
       await loadArticles()
     }
   } catch (e) { alert('删除失败') }
+}
+
+const showEditFeed = (feed) => {
+  editingFeed.value = feed
+  editFeedUrl.value = feed.url
+  showEditModal.value = true
+}
+
+const updateFeed = async () => {
+  if (!editFeedUrl.value || !editingFeed.value) return
+  editLoading.value = true
+  try {
+    const res = await api.put(`/api/feeds/${editingFeed.value.id}`, { url: editFeedUrl.value })
+    if (res.data.code === 200) {
+      showEditModal.value = false
+      editingFeed.value = null
+      editFeedUrl.value = ''
+      await loadFeeds()
+      await loadArticles()
+    } else {
+      alert(res.data.message)
+    }
+  } catch (e) {
+    alert('修改失败: ' + (e.response?.data?.message || e.message))
+  } finally {
+    editLoading.value = false
+  }
 }
 
 const triggerFetch = async () => {
