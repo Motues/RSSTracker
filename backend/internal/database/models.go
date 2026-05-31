@@ -11,6 +11,8 @@ type Feed struct {
 	Description string    `json:"description"`
 	LastFetch   time.Time `json:"last_fetch"`
 	UnreadCount int       `gorm:"default:0" json:"unread_count"`
+	FailCount   int       `gorm:"default:0" json:"fail_count"`
+	IsFailed    bool      `gorm:"default:false" json:"is_failed"`
 }
 
 type Article struct {

@@ -24,6 +24,7 @@ var httpClient = &http.Client{
 func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 	req, err := http.NewRequest("GET", feed.URL, nil)
 	if err != nil {
+		recordFailure(db, feed)
 		return err
 	}
 
@@ -38,38 +39,47 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		recordFailure(db, feed)
 		return err
 	}
 	defer resp.Body.Close()
 
 	// 304 Not Modified：内容未变更，跳过本次同步
 	if resp.StatusCode == http.StatusNotModified {
+		// 304 不算失败，重置失败计数
+		resetFailure(db, feed)
 		return nil
 	}
 
 	// 非 200 响应视为错误
 	if resp.StatusCode != http.StatusOK {
+		recordFailure(db, feed)
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		recordFailure(db, feed)
 		return err
 	}
 
 	fp := gofeed.NewParser()
 	parsedFeed, err := fp.ParseString(string(body))
 	if err != nil {
+		recordFailure(db, feed)
 		return err
 	}
 
 	now := time.Now()
 
-	// 更新 Feed 信息及最后抓取时间
-	db.Model(feed).Updates(database.Feed{
-		Title:       parsedFeed.Title,
-		Description: parsedFeed.Description,
-		LastFetch:   now,
+	// 更新 Feed 信息及最后抓取时间，并重置失败计数
+	// 注意：必须用 map 传零值，struct 的 Updates 会跳过零值字段
+	db.Model(feed).Updates(map[string]interface{}{
+		"Title":       parsedFeed.Title,
+		"Description": parsedFeed.Description,
+		"LastFetch":   now,
+		"fail_count":  0,
+		"is_failed":   false,
 	})
 
 	// 判断是否是首次同步
@@ -114,4 +124,23 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 		}
 	}
 	return nil
+}
+
+// recordFailure 增加订阅源的连续失败计数，达到阈值时标记为失效
+func recordFailure(db *gorm.DB, feed *database.Feed) {
+	db.Model(feed).UpdateColumn("fail_count", gorm.Expr("fail_count + 1"))
+	// 从数据库重新读取最新的 fail_count（UpdateColumn 不更新内存中的 struct）
+	var failCount int
+	db.Model(feed).Select("fail_count").Scan(&failCount)
+	if failCount >= 5 {
+		db.Model(feed).UpdateColumn("is_failed", true)
+	}
+}
+
+// resetFailure 重置订阅源的失败计数
+func resetFailure(db *gorm.DB, feed *database.Feed) {
+	db.Model(feed).Updates(map[string]interface{}{
+		"fail_count": 0,
+		"is_failed":  false,
+	})
 }
