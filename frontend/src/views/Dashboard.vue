@@ -99,6 +99,31 @@
       </header>
 
       <div class="flex-1 overflow-y-auto p-3 md:p-6" id="article-container">
+
+        <div v-if="selectedFeed && selectedFeed.is_failed && selectedFeed.suggested_url && !dismissedSuggestions.has(selectedFeed.id)"
+             class="max-w-4xl mx-auto mb-4 p-4 bg-amber-50 border border-amber-200 rounded-lg shadow-sm">
+          <div class="flex items-start gap-3">
+            <i class="ph ph-lightbulb text-amber-500 text-xl shrink-0 mt-0.5"></i>
+            <div class="flex-1 min-w-0">
+              <p class="text-sm font-medium text-amber-800 mb-1">检测到可能的新订阅链接</p>
+              <p class="text-xs text-amber-600 truncate mb-2">原始链接：<span class="line-through">{{ selectedFeed.url }}</span></p>
+              <p class="text-xs text-amber-700 truncate">建议替换：<span class="font-mono">{{ selectedFeed.suggested_url }}</span></p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button @click="applySuggestion"
+                      :disabled="applyingSuggest"
+                      class="px-3 py-1.5 text-xs font-medium bg-amber-500 text-white rounded-md hover:bg-amber-600 transition flex items-center gap-1">
+                <span v-if="applyingSuggest" class="animate-spin"><i class="ph ph-spinner"></i></span>
+                <span v-else><i class="ph ph-check-circle"></i></span>
+                一键替换
+              </button>
+              <button @click="dismissSuggestion" class="text-amber-400 hover:text-amber-600 p-1">
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div v-if="articlesLoading && articles.length === 0" class="flex justify-center mt-10">
           <i class="ph ph-spinner animate-spin text-3xl text-blue-500"></i>
         </div>
@@ -207,6 +232,37 @@ const currentFeedTitle = computed(() => {
   const feed = feeds.value.find(f => f.id === selectedFeedId.value)
   return feed ? feed.title : '未知订阅源'
 })
+
+const selectedFeed = computed(() => {
+  return feeds.value.find(f => f.id === selectedFeedId.value) || null
+})
+
+const applyingSuggest = ref(false)
+const dismissedSuggestions = ref(new Set())
+
+const applySuggestion = async () => {
+  if (!selectedFeed.value || !selectedFeed.value.suggested_url) return
+  applyingSuggest.value = true
+  try {
+    const res = await api.post(`/api/feeds/${selectedFeed.value.id}/apply-suggest`)
+    if (res.data.code === 200) {
+      await loadFeeds()
+      await loadArticles()
+    } else {
+      alert(res.data.message)
+    }
+  } catch (e) {
+    alert('替换失败: ' + (e.response?.data?.message || e.message))
+  } finally {
+    applyingSuggest.value = false
+  }
+}
+
+const dismissSuggestion = () => {
+  if (selectedFeed.value) {
+    dismissedSuggestions.value.add(selectedFeed.value.id)
+  }
+}
 
 const formatDate = (dateStr) => {
   if (!dateStr) return ''
