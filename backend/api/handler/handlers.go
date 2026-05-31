@@ -217,6 +217,51 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 	c.JSON(200, gin.H{"code": 200, "message": "Feed updated successfully"})
 }
 
+// GetFeedSuggest 获取订阅源的自动扫描替代链接
+func (h *Handler) GetFeedSuggest(c *gin.Context) {
+	id := c.Param("id")
+	var feed database.Feed
+	if err := h.DB.First(&feed, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Feed not found"})
+		return
+	}
+	c.JSON(200, gin.H{"code": 200, "data": gin.H{
+		"suggested_url": feed.SuggestedURL,
+	}})
+}
+
+// ApplyFeedSuggest 一键替换为自动扫描到的替代链接
+func (h *Handler) ApplyFeedSuggest(c *gin.Context) {
+	id := c.Param("id")
+	var feed database.Feed
+	if err := h.DB.First(&feed, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Feed not found"})
+		return
+	}
+	if feed.SuggestedURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "暂未找到替代链接"})
+		return
+	}
+
+	// 检查新 URL 是否与其他 feed 冲突
+	var count int64
+	h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", feed.SuggestedURL, id).Count(&count)
+	if count > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "该链接已被其他订阅使用"})
+		return
+	}
+
+	// 替换 URL 并重置状态
+	h.DB.Model(&feed).Updates(map[string]interface{}{
+		"url":           feed.SuggestedURL,
+		"suggested_url": "",
+		"fail_count":    0,
+		"is_failed":     false,
+	})
+
+	c.JSON(200, gin.H{"code": 200, "message": "已替换为新的订阅链接"})
+}
+
 func (h *Handler) ExportFeeds(c *gin.Context) {
 	var feeds []database.Feed
 	h.DB.Find(&feeds)

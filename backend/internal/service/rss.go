@@ -4,7 +4,10 @@ import (
 	"crypto/md5"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
+	"path"
 	"rss-tracker-backend/internal/database"
 	"time"
 
@@ -134,7 +137,127 @@ func recordFailure(db *gorm.DB, feed *database.Feed) {
 	db.Model(feed).Select("fail_count").Scan(&failCount)
 	if failCount >= 5 {
 		db.Model(feed).UpdateColumn("is_failed", true)
+
+		// 达到阈值后触发自动扫描（只扫描一次，已有 suggested_url 不再扫描）
+		var hasSuggestion bool
+		db.Model(feed).Select("COALESCE(suggested_url, '') != ''").Scan(&hasSuggestion)
+		if !hasSuggestion {
+			go ScanFeedAlternatives(db, feed.ID, feed.URL)
+		}
 	}
+}
+
+// 扫描专用的 HTTP 客户端，短超时避免阻塞过久
+var scanClient = &http.Client{
+	Timeout: 8 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:    5,
+		IdleConnTimeout: 15 * time.Second,
+	},
+}
+
+// ScanFeedAlternatives 在 feed 失效时自动探测常见 RSS 路径，找到替代链接后存入数据库
+func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
+	log.Printf("[Scan] 开始为 feed#%d 扫描替代链接: %s", feedID, originalURL)
+
+	parsed, err := url.Parse(originalURL)
+	if err != nil {
+		log.Printf("[Scan] URL 解析失败: %v", err)
+		return
+	}
+
+	scheme := parsed.Scheme
+	host := parsed.Host
+	if scheme == "" {
+		scheme = "https"
+	}
+
+	baseURL := scheme + "://" + host
+
+	// 常见 RSS 路径（按常见度排序）
+	commonPaths := []string{
+		"/feed.xml",
+		"/feed",
+		"/rss.xml",
+		"/rss",
+		"/atom.xml",
+		"/index.xml",
+		"/feeds/posts/default",
+		"/?feed=rss2",
+	}
+
+	// 如果原始 URL 有目录层级，也在同一目录下尝试常见文件名
+	dir := path.Dir(parsed.Path)
+	if dir != "" && dir != "." && dir != "/" {
+		dirPaths := []string{
+			dir + "/feed.xml",
+			dir + "/feed",
+			dir + "/rss.xml",
+			dir + "/rss",
+			dir + "/atom.xml",
+			dir + "/index.xml",
+		}
+		// 去重后合并
+		seen := make(map[string]bool)
+		var deduped []string
+		for _, p := range append(dirPaths, commonPaths...) {
+			if !seen[p] {
+				seen[p] = true
+				deduped = append(deduped, p)
+			}
+		}
+		commonPaths = deduped
+	}
+
+	fp := gofeed.NewParser()
+	seenURL := make(map[string]bool)
+	seenURL[originalURL] = true
+
+	for _, p := range commonPaths {
+		testURL := baseURL + p
+		if seenURL[testURL] {
+			continue
+		}
+		seenURL[testURL] = true
+
+		log.Printf("[Scan] 尝试: %s", testURL)
+
+		req, err := http.NewRequest("GET", testURL, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0)")
+		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+
+		resp, err := scanClient.Do(req)
+		if err != nil {
+			continue
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			continue
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+
+		// 尝试验证是否为有效 RSS/Atom
+		_, err = fp.ParseString(string(body))
+		if err != nil {
+			continue
+		}
+
+		// 找到了！写入数据库
+		log.Printf("[Scan] feed#%d 找到替代链接: %s", feedID, testURL)
+		db.Model(&database.Feed{}).Where("id = ?", feedID).Update("suggested_url", testURL)
+		return
+	}
+
+	log.Printf("[Scan] feed#%d 未找到替代链接", feedID)
 }
 
 // resetFailure 重置订阅源的失败计数
