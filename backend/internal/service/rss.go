@@ -37,8 +37,11 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 		req.Header.Set("If-Modified-Since", feed.LastFetch.UTC().Format(http.TimeFormat))
 	}
 
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	req.Header.Set("Connection", "keep-alive")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
