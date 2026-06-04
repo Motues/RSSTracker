@@ -37,11 +37,9 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 		req.Header.Set("If-Modified-Since", feed.LastFetch.UTC().Format(http.TimeFormat))
 	}
 
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
-	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0; +http://github.com/Motues; Chrome/140.0.0.0)")
+	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, text/html;q=0.7, */*;q=0.5")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
-	req.Header.Set("Connection", "keep-alive")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -134,18 +132,26 @@ func FetchAndSync(db *gorm.DB, feed *database.Feed) error {
 
 // recordFailure 增加订阅源的连续失败计数，达到阈值时标记为失效
 func recordFailure(db *gorm.DB, feed *database.Feed) {
-	db.Model(feed).UpdateColumn("fail_count", gorm.Expr("fail_count + 1"))
-	// 从数据库重新读取最新的 fail_count（UpdateColumn 不更新内存中的 struct）
-	var failCount int
-	db.Model(feed).Select("fail_count").Scan(&failCount)
-	if failCount >= 5 {
-		db.Model(feed).UpdateColumn("is_failed", true)
+	var currentFailCount int
+	err := db.Model(&database.Feed{}).Where("id = ?", feed.ID).
+		UpdateColumn("fail_count", gorm.Expr("fail_count + 1")).
+		Select("fail_count").Scan(&currentFailCount).Error
 
-		// 达到阈值后触发自动扫描（只扫描一次，已有 suggested_url 不再扫描）
+	if err != nil {
+		log.Printf("[Error] 累加失败计数异常: %v", err)
+		return
+	}
+
+	if currentFailCount >= 5 {
+		db.Model(&database.Feed{}).Where("id = ?", feed.ID).UpdateColumn("is_failed", true)
+
 		var hasSuggestion bool
-		db.Model(feed).Select("COALESCE(suggested_url, '') != ''").Scan(&hasSuggestion)
+		db.Model(&database.Feed{}).Where("id = ?", feed.ID).Select("COALESCE(suggested_url, '') != ''").Scan(&hasSuggestion)
 		if !hasSuggestion {
-			go ScanFeedAlternatives(db, feed.ID, feed.URL)
+			// 局部变量解绑，确保 goroutine 安全
+			fid := feed.ID
+			furl := feed.URL
+			go ScanFeedAlternatives(db, fid, furl)
 		}
 	}
 }
@@ -229,9 +235,8 @@ func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
 		if err != nil {
 			continue
 		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0)")
-		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
-
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; RSSTracker/1.0; +http://github.com/Motues)")
+		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
 		resp, err := scanClient.Do(req)
 		if err != nil {
 			continue
