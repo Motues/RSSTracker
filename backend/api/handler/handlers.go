@@ -138,6 +138,27 @@ func (h *Handler) GetArticles(c *gin.Context) {
 	})
 }
 
+func (h *Handler) MarkAllRead(c *gin.Context) {
+	feedID := c.Query("feed_id")
+
+	// Build query for unread articles
+	articleQuery := h.DB.Model(&database.Article{}).Where("is_read = ?", false)
+	feedUpdate := h.DB.Model(&database.Feed{})
+
+	if feedID != "" {
+		articleQuery = articleQuery.Where("feed_id = ?", feedID)
+		feedUpdate = feedUpdate.Where("id = ?", feedID)
+	}
+
+	// Update feeds' unread_count to 0
+	feedUpdate.Update("unread_count", 0)
+
+	// Mark all matching articles as read
+	articleQuery.Update("is_read", true)
+
+	c.JSON(200, gin.H{"code": 200, "message": "All articles marked as read"})
+}
+
 func (h *Handler) MarkRead(c *gin.Context) {
 	id := c.Param("id")
 	var article database.Article

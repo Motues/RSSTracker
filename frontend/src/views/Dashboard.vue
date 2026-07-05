@@ -74,6 +74,14 @@
         </div>
 
         <div class="flex items-center space-x-2 shrink-0">
+          <button @click="markAllRead"
+                 :disabled="markingAllRead"
+                 class="flex items-center text-green-600 hover:text-white px-2 py-1 rounded hover:bg-green-600 text-xs md:text-sm transition border border-green-300 hover:border-green-600"
+                 title="将当前视图中的所有未读文章标记为已读">
+            <i :class="['ph ph-check-square-offset text-base md:mr-1', markingAllRead ? 'animate-spin' : '']"></i>
+            <span class="hidden md:inline">全部已读</span>
+          </button>
+
           <div class="flex bg-gray-100 rounded-lg p-1">
             <button @click="setFilter('unread')"
                     :class="['px-2 md:px-3 py-1 text-xs md:text-sm rounded-md transition', filterStatus === 'unread' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500 hover:text-gray-700']">
@@ -214,6 +222,7 @@ const feeds = ref([])
 const articles = ref([])
 const selectedFeedId = ref(null)
 const filterStatus = ref('unread')
+const markingAllRead = ref(false)
 const showAddModal = ref(false)
 const newFeedUrl = ref('')
 const addLoading = ref(false)
@@ -432,6 +441,30 @@ const setFilter = (status) => {
   filterStatus.value = status
   page.value = 1
   loadArticles()
+}
+
+const markAllRead = async () => {
+  if (!confirm('确定将当前列表中所有未读文章标记为已读？')) return
+  markingAllRead.value = true
+  try {
+    const params = {}
+    if (selectedFeedId.value !== null) params.feed_id = selectedFeedId.value
+    await api.post('/api/articles/mark-all-read', null, { params })
+    // 重置所有文章的本地状态
+    articles.value.forEach(a => { a.is_read = true })
+    // 重置 feed 未读计数
+    if (selectedFeedId.value !== null) {
+      const feed = feeds.value.find(f => f.id === selectedFeedId.value)
+      if (feed) feed.unread_count = 0
+    } else {
+      feeds.value.forEach(f => { f.unread_count = 0 })
+    }
+    await loadArticles()
+  } catch (e) {
+    alert('操作失败: ' + (e.response?.data?.message || e.message))
+  } finally {
+    markingAllRead.value = false
+  }
 }
 
 const changePage = (newPage) => {
