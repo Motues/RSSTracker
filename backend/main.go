@@ -57,6 +57,7 @@ func main() {
 			auth.GET("/feeds/:id/suggest", h.GetFeedSuggest)
 			auth.POST("/feeds/:id/apply-suggest", h.ApplyFeedSuggest)
 			auth.GET("/articles", h.GetArticles)
+			auth.POST("/articles/mark-all-read", h.MarkAllRead)
 			auth.PATCH("/articles/:id/read", h.MarkRead)
 			auth.PATCH("/articles/:id/unread", h.MarkUnread)
 			auth.GET("/fetch", h.ManualFetch)
