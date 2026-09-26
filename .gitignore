@@ -4,6 +4,9 @@ build/
 
 # database
 *.db
+*.db-shm
+*.db-wal
+*.db.bak-*
 
 # dependencies
 node_modules/
@@ -28,4 +31,6 @@ log/
 # AI Tools
 
 .claude/
-CLAUDE.md
+
+# local notes
+TODO.md
