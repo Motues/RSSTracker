@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strconv"
 
 	"github.com/joho/godotenv"
 )
@@ -13,6 +14,20 @@ type Config struct {
 	DBPath      string
 	JWTSecret   string
 	StaticPath  string
+
+	// ArticleRetentionDays 已读文章保留天数，0 表示不自动清理
+	ArticleRetentionDays int
+	// CleanupIntervalMinutes 清理任务执行间隔（分钟）
+	CleanupIntervalMinutes int
+	// FetchInterval 定时抓取间隔，例如 8h / 30m
+	FetchInterval string
+	// FetchConcurrency 并发抓取的订阅源数量
+	FetchConcurrency int
+
+	// LoginMaxAttempts 同一 IP 连续登录失败次数上限
+	LoginMaxAttempts int
+	// LoginLockMinutes 触发上限后的锁定时长（分钟）
+	LoginLockMinutes int
 }
 
 func LoadConfig() *Config {
@@ -29,12 +44,33 @@ func LoadConfig() *Config {
 		DBPath:      getEnv("DB_PATH", "./data/rss.db"),
 		JWTSecret:   getEnv("JWT_SECRET", "default-secret-key"),
 		StaticPath:  getEnv("STATIC_PATH", "./dist"),
+
+		ArticleRetentionDays:   getEnvInt("ARTICLE_RETENTION_DAYS", 30),
+		CleanupIntervalMinutes: getEnvInt("CLEANUP_INTERVAL_MINUTES", 720), // 默认 12 小时
+		FetchInterval:          getEnv("FETCH_INTERVAL", "8h"),
+		FetchConcurrency:       getEnvInt("FETCH_CONCURRENCY", 4),
+
+		LoginMaxAttempts: getEnvInt("LOGIN_MAX_ATTEMPTS", 5),
+		LoginLockMinutes: getEnvInt("LOGIN_LOCK_MINUTES", 15),
 	}
 }
 
 func getEnv(key, defaultValue string) string {
-	if value, exists := os.LookupEnv(key); exists {
+	if value, exists := os.LookupEnv(key); exists && value != "" {
 		return value
 	}
 	return defaultValue
+}
+
+func getEnvInt(key string, defaultValue int) int {
+	value, exists := os.LookupEnv(key)
+	if !exists || value == "" {
+		return defaultValue
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		log.Printf("Warning: 环境变量 %s=%q 不是合法整数，使用默认值 %d", key, value, defaultValue)
+		return defaultValue
+	}
+	return parsed
 }

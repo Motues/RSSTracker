@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/http"
-	// _ "net/http/pprof"
 	"path/filepath"
 	"rss-tracker-backend/api/handler"
 	"rss-tracker-backend/api/middleware"
@@ -17,10 +16,6 @@ import (
 
 func main() {
 
-	// go func() {
-	// 	http.ListenAndServe("0.0.0.0:6060", nil)
-	// }()
-
 	gin.SetMode(gin.ReleaseMode)
 
 	utils.InitLogger() // 日志初始化
@@ -29,15 +24,19 @@ func main() {
 
 	database.InitDB(cfg) // 初始化数据库
 
-	timer.InitTimer(database.DB) // 设置定时任务
+	timer.InitTimer(database.DB, cfg) // 设置定时任务
 
 	// 4. 设置路由与处理器
 	h := &handler.Handler{
-		DB:     database.DB,
-		Config: cfg, // 传递配置以便在 Login 中校验用户名密码
+		DB:      database.DB,
+		Config:  cfg, // 传递配置以便在 Login 中校验用户名密码
+		Limiter: middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
 	}
 
 	r := gin.Default()
+
+	// 只在反向代理位于本机时才信任 X-Forwarded-For，避免外部伪造真实 IP
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
 
 	// 1. 跨域配置 (如果是同域部署，生产环境其实可以关闭)
 	r.Use(middleware.CORSMiddleware())
@@ -45,31 +44,49 @@ func main() {
 	// 2. API 路由分组
 	api := r.Group("/api")
 	{
-		api.POST("/login", h.Login)
+		api.POST("/login", h.Limiter.Middleware(), h.Login)
 
 		auth := api.Group("/")
 		auth.Use(middleware.AuthMiddleware(cfg.JWTSecret))
 		{
-			auth.POST("/feeds", h.AddFeed)
+			// 订阅源
 			auth.GET("/feeds", h.GetFeeds)
-			auth.DELETE("/feeds/:id", h.DeleteFeed)
+			auth.POST("/feeds", h.AddFeed)
 			auth.PUT("/feeds/:id", h.UpdateFeed)
+			auth.DELETE("/feeds/:id", h.DeleteFeed)
+			auth.POST("/feeds/batch", h.BatchFeeds)
+			auth.POST("/feeds/reorder", h.ReorderFeeds)
+			auth.GET("/feeds/status", h.GetFeedStatus)
+			auth.GET("/feeds/export", h.ExportFeeds)
+			auth.POST("/feeds/import", h.ImportFeeds)
 			auth.GET("/feeds/:id/suggest", h.GetFeedSuggest)
 			auth.POST("/feeds/:id/apply-suggest", h.ApplyFeedSuggest)
+
+			// 分组
+			auth.GET("/folders", h.GetFolders)
+			auth.POST("/folders", h.CreateFolder)
+			auth.PUT("/folders/:id", h.UpdateFolder)
+			auth.DELETE("/folders/:id", h.DeleteFolder)
+			auth.POST("/folders/reorder", h.ReorderFolders)
+
+			// 文章
 			auth.GET("/articles", h.GetArticles)
 			auth.POST("/articles/mark-all-read", h.MarkAllRead)
 			auth.PATCH("/articles/:id/read", h.MarkRead)
 			auth.PATCH("/articles/:id/unread", h.MarkUnread)
+			auth.PATCH("/articles/:id/star", h.StarArticle)
+			auth.PATCH("/articles/:id/unstar", h.UnstarArticle)
+
+			// 抓取与维护
 			auth.GET("/fetch", h.ManualFetch)
-			auth.GET("/feeds/export", h.ExportFeeds)
-			auth.POST("/feeds/import", h.ImportFeeds)
+			auth.POST("/maintenance/cleanup", h.ManualCleanup)
 		}
 	}
 
 	// 3. 托管前端静态文件
 	// 注意：r.Static 会优先匹配文件，如果文件存在则返回
 	r.Static("/assets", filepath.Join(cfg.StaticPath, "assets")) // Vite 默认打包后的资源目录
-	r.StaticFile("/favicon.ico", filepath.Join(cfg.StaticPath, "favicon.ico"))
+	r.StaticFile("/favicon.svg", filepath.Join(cfg.StaticPath, "favicon.svg"))
 
 	// 4. 处理 SPA 路由兼容性 (History 模式)
 	// 如果请求的路径不是以 /api 开头，且没有匹配到静态文件，则统一返回 index.html
