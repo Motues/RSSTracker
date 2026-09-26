@@ -1,486 +1,804 @@
 <template>
-  <div class="flex h-screen bg-white relative overflow-hidden">
+  <div class="flex h-screen bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
+    <!-- 移动端侧边栏遮罩 -->
+    <div v-if="sidebarOpen" class="fixed inset-0 bg-black/50 z-20 md:hidden" @click="sidebarOpen = false"></div>
 
-    <div v-if="isSidebarOpen" @click="isSidebarOpen = false"
-         class="fixed inset-0 bg-black bg-opacity-50 z-20 md:hidden transition-opacity"></div>
+    <Sidebar :feeds="feeds" :folders="folders"
+             :selected-feed-id="prefs.selectedFeedId"
+             :selected-folder-id="prefs.selectedFolderId"
+             :starred-only="prefs.starredOnly"
+             :status-panel-active="false"
+             :counts="counts"
+             :select-mode="selectMode"
+             :selected-ids="selectedIds"
+             :open="sidebarOpen"
+             @select-all="selectCollection('all')"
+             @select-starred="selectCollection('starred')"
+             @select-feed="selectFeed"
+             @select-folder="selectFolder"
+             @open-status="openStatusPanel"
+             @add-feed="showAddModal = true"
+             @import-opml="importOpml"
+             @export-opml="exportOpml"
+             @edit-feed="openEditFeed"
+             @delete-feed="deleteFeed"
+             @new-folder="openCreateFolder"
+             @rename-folder="openRenameFolder"
+             @delete-folder="deleteFolder"
+             @move-folder="moveFolder"
+             @toggle-select-mode="toggleSelectMode"
+             @toggle-select="toggleSelected"
+             @select-all-feeds="selectAllFeeds"
+             @batch="runBatch"
+             @reorder="saveOrder" />
 
-    <aside :class="['w-64 bg-gray-50 border-r border-gray-200 flex flex-col z-30 sidebar-transition absolute h-full md:static transform',
-                    isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0']">
+    <main class="flex-1 flex flex-col h-full w-full min-w-0">
+      <AppHeader ref="headerRef"
+                 :title="currentTitle"
+                 :keyword="keywordInput"
+                 :filter-status="prefs.filterStatus"
+                 :starred-only="prefs.starredOnly"
+                 :sort-order="prefs.sortOrder"
+                 :time-range="prefs.timeRange"
+                 :view-mode="prefs.viewMode"
+                 :grouped="prefs.grouped"
+                 :refreshing="refreshing"
+                 :result-info="resultInfo"
+                 @update:keyword="onKeywordInput"
+                 @set-filter="setFilter"
+                 @toggle-starred="toggleStarredOnly"
+                 @set-sort="setSort"
+                 @set-range="setRange"
+                 @set-view="setViewMode"
+                 @toggle-grouped="toggleGrouped"
+                 @toggle-sidebar="sidebarOpen = true"
+                 @refresh="refreshAll"
+                 @mark-all-read="markAllRead"
+                 @open-status="openStatusPanel"
+                 @logout="logout" />
 
-      <div class="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50 sticky top-0">
-        <span class="font-bold text-gray-700">订阅 ({{ feeds.length }})</span>
-        <div class="flex items-center">
-          <button @click="showAddModal = true" class="text-blue-600 hover:text-blue-800 p-1 rounded hover:bg-blue-100 transition mr-1" title="添加订阅">
-            <i class="ph ph-plus-circle text-xl"></i>
-          </button>
-          <button @click="exportFeeds" class="text-green-600 hover:text-green-800 p-1 rounded hover:bg-green-100 transition mr-1" title="导出 OPML">
-            <i class="ph ph-download-simple text-xl"></i>
-          </button>
-          <button @click="$refs.opmlInput.click()" class="text-orange-600 hover:text-orange-800 p-1 rounded hover:bg-orange-100 transition" title="导入 OPML">
-            <i class="ph ph-upload-simple text-xl"></i>
-          </button>
-        </div>
-      </div>
-
-      <div class="flex-1 overflow-y-auto p-2">
-        <div @click="selectFeed(null)"
-             :class="['cursor-pointer p-3 rounded-md mb-2 flex items-center transition-colors',
-                      selectedFeedId === null ? 'bg-blue-100 text-blue-700 font-medium' : 'hover:bg-gray-200 text-gray-700']">
-          <i class="ph ph-list-dashes mr-3 text-lg"></i>
-          <span>全部文章</span>
-        </div>
-
-        <hr class="border-t border-gray-300 my-2 mx-1">
-
-        <div v-if="feeds.length === 0" class="text-center text-gray-400 text-sm mt-4">暂无订阅源</div>
-
-        <div v-for="feed in feeds" :key="feed.id"
-             @click="selectFeed(feed.id)"
-             :class="['group flex justify-between items-center p-3 rounded-md mb-1 cursor-pointer transition-colors',
-                      selectedFeedId === feed.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 text-gray-700']">
-          <div class="flex items-center overflow-hidden w-full">
-            <div class="truncate text-sm flex-1 flex items-center" :title="feed.title || feed.url">
-              <i v-if="feed.is_failed" class="ph ph-warning-circle text-red-500 shrink-0 mr-1" title="该订阅源连续获取失败，请检查链接"></i>
-              <span>{{ feed.title || 'Unknown Feed' }}</span>
-            </div>
-            <span v-if="feed.unread_count > 0"
-                  :class="['ml-2 text-xs px-1.5 rounded-full min-w-[1.2rem] text-center', selectedFeedId === feed.id ? 'bg-white text-blue-600' : 'bg-blue-100 text-blue-600']">
-                  {{ feed.unread_count }}
-            </span>
-          </div>
-          <div class="flex items-center shrink-0 ml-2">
-            <button @click.stop="showEditFeed(feed)"
-                    :class="['p-1 rounded transition', selectedFeedId === feed.id ? 'md:opacity-0 md:group-hover:opacity-100 hover:bg-blue-700 text-white' : 'md:opacity-0 md:group-hover:opacity-100 hover:bg-gray-300 text-gray-500']">
-              <i class="ph ph-pencil-simple"></i>
-            </button>
-            <button @click.stop="deleteFeed(feed.id)"
-                    :class="['p-1 rounded transition', selectedFeedId === feed.id ? 'hover:bg-blue-700 text-white' : 'md:opacity-0 md:group-hover:opacity-100 hover:bg-gray-300 text-gray-500']">
-              <i class="ph ph-trash"></i>
-            </button>
-          </div>
-        </div>
-      </div>
-    </aside>
-
-    <main class="flex-1 flex flex-col h-full bg-gray-100 w-full">
-      <header class="bg-white p-3 md:p-4 border-b border-gray-200 flex justify-between items-center shadow-sm z-10 sticky top-0">
-        <div class="flex items-center gap-3 overflow-hidden">
-          <button @click="isSidebarOpen = true" class="md:hidden text-gray-600 hover:text-blue-600 p-1">
-            <i class="ph ph-list text-2xl"></i>
-          </button>
-          <h2 class="text-lg font-bold text-gray-800 truncate">
-            {{ currentFeedTitle }}
-          </h2>
-        </div>
-
-        <div class="flex items-center space-x-2 shrink-0">
-          <button @click="markAllRead"
-                 :disabled="markingAllRead"
-                 class="flex items-center text-green-600 hover:text-white px-2 py-1 rounded hover:bg-green-600 text-xs md:text-sm transition border border-green-300 hover:border-green-600"
-                 title="将当前视图中的所有未读文章标记为已读">
-            <i :class="['ph ph-check-square-offset text-base md:mr-1', markingAllRead ? 'animate-spin' : '']"></i>
-            <span class="hidden md:inline">全部已读</span>
-          </button>
-
-          <div class="flex bg-gray-100 rounded-lg p-1">
-            <button @click="setFilter('unread')"
-                    :class="['px-2 md:px-3 py-1 text-xs md:text-sm rounded-md transition', filterStatus === 'unread' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500 hover:text-gray-700']">
-              未读
-            </button>
-            <button @click="setFilter('all')"
-                    :class="['px-2 md:px-3 py-1 text-xs md:text-sm rounded-md transition', filterStatus === 'all' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500 hover:text-gray-700']">
-              所有
-            </button>
-          </div>
-
-          <div class="h-5 w-px bg-gray-300 mx-1 hidden sm:block"></div>
-
-          <button @click="triggerFetch" :disabled="fetching" class="flex items-center text-gray-600 hover:text-blue-600 px-2 py-1 rounded hover:bg-gray-50">
-            <i :class="['ph ph-arrows-clockwise text-xl md:mr-1', fetching ? 'animate-spin' : '']"></i>
-            <span class="text-sm hidden md:inline">更新</span>
-          </button>
-          <button @click="logout" class="flex items-center text-gray-600 hover:text-red-600 px-2 py-1 rounded hover:bg-gray-50">
-            <i class="ph ph-sign-out text-xl md:mr-1"></i>
-            <span class="text-sm hidden md:inline">登出</span>
-          </button>
-        </div>
-      </header>
-
-      <div class="flex-1 overflow-y-auto p-3 md:p-6" id="article-container">
-
-        <div v-if="selectedFeed && selectedFeed.is_failed && selectedFeed.suggested_url && !dismissedSuggestions.has(selectedFeed.id)"
-             class="max-w-4xl mx-auto mb-4 p-4 bg-amber-50 border border-amber-200 rounded-lg shadow-sm">
+      <div ref="containerRef" class="flex-1 overflow-y-auto p-3 md:p-6" @scroll="onScroll">
+        <!-- 失效订阅的替代链接提示 -->
+        <div v-if="activeSuggestion"
+             class="max-w-4xl mx-auto mb-4 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg shadow-sm">
           <div class="flex items-start gap-3">
             <i class="ph ph-lightbulb text-amber-500 text-xl shrink-0 mt-0.5"></i>
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium text-amber-800 mb-1">检测到可能的新订阅链接</p>
-              <p class="text-xs text-amber-600 truncate mb-2">原始链接：<span class="line-through">{{ selectedFeed.url }}</span></p>
-              <p class="text-xs text-amber-700 truncate">建议替换：<span class="font-mono">{{ selectedFeed.suggested_url }}</span></p>
+              <p class="text-sm font-medium text-amber-800 dark:text-amber-200 mb-1">检测到可能的新订阅链接</p>
+              <p class="text-xs text-amber-600 dark:text-amber-300 truncate mb-1">原始链接：<span class="line-through">{{ activeSuggestion.url }}</span></p>
+              <p class="text-xs text-amber-700 dark:text-amber-200 truncate">建议替换：<span class="font-mono">{{ activeSuggestion.suggested_url }}</span></p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <button @click="applySuggestion"
-                      :disabled="applyingSuggest"
-                      class="px-3 py-1.5 text-xs font-medium bg-amber-500 text-white rounded-md hover:bg-amber-600 transition flex items-center gap-1">
-                <span v-if="applyingSuggest" class="animate-spin"><i class="ph ph-spinner"></i></span>
-                <span v-else><i class="ph ph-check-circle"></i></span>
-                一键替换
+              <button class="px-3 py-1.5 text-xs font-medium bg-amber-500 text-white rounded-md hover:bg-amber-600 flex items-center gap-1"
+                      :disabled="applyingSuggest" @click="applySuggestion(activeSuggestion.id)">
+                <i :class="['ph', applyingSuggest ? 'ph-spinner animate-spin' : 'ph-check-circle']"></i>一键替换
               </button>
-              <button @click="dismissSuggestion" class="text-amber-400 hover:text-amber-600 p-1">
+              <button class="text-amber-400 hover:text-amber-600 p-1" title="忽略" @click="dismissSuggestion(activeSuggestion.id)">
                 <i class="ph ph-x"></i>
               </button>
             </div>
           </div>
         </div>
 
-        <div v-if="articlesLoading && articles.length === 0" class="flex justify-center mt-10">
-          <i class="ph ph-spinner animate-spin text-3xl text-blue-500"></i>
-        </div>
-
-        <div v-else-if="articles.length === 0" class="text-center text-gray-500 mt-20">
-          <i class="ph ph-newspaper text-4xl mb-2"></i>
-          <p>没有找到相关文章</p>
-        </div>
-
-        <div v-else class="grid grid-cols-1 gap-3 md:gap-4 max-w-4xl mx-auto">
-          <div v-for="article in articles" :key="article.id"
-               @click="openArticle(article)"
-               :class="['p-4 rounded-lg border shadow-sm cursor-pointer active:bg-gray-50 transition-all bg-white border-gray-200 relative',
-                        article.is_read ? 'opacity-60 bg-gray-50' : 'bg-white border-l-4 border-l-blue-500']">
-
-            <div class="flex flex-col md:flex-row md:justify-between md:items-start mb-2 gap-1">
-              <h3 :class="['text-base md:text-lg font-bold leading-snug', article.is_read ? 'text-gray-500' : 'text-gray-800']">
-                {{ article.title }}
-              </h3>
-              <span class="text-xs text-gray-400 whitespace-nowrap">{{ formatDate(article.pub_date) }}</span>
-            </div>
-
-            <p class="text-gray-600 text-sm line-clamp-2 mb-3 break-words">
-              {{ stripHtml(article.description) }}
-            </p>
-
-            <div class="flex justify-between items-center text-xs text-gray-400">
-              <span class="truncate max-w-[150px]">From: {{ getFeedName(article.feed_id) }}</span>
-              <span class="flex items-center text-blue-500">
-                阅读 <i class="ph ph-arrow-square-out ml-1"></i>
-              </span>
-            </div>
-          </div>
-
-          <div class="flex justify-center mt-6 mb-10 pb-10 md:pb-0">
-            <div class="flex space-x-2">
-              <button @click="changePage(page - 1)" :disabled="page <= 1" class="px-3 py-1 text-sm bg-white border rounded disabled:opacity-50">上一页</button>
-              <span class="px-3 py-1 text-sm text-gray-600 flex items-center">{{ page }} / {{ totalPages }}</span>
-              <button @click="changePage(page + 1)" :disabled="page >= totalPages" class="px-3 py-1 text-sm bg-white border rounded disabled:opacity-50">下一页</button>
-            </div>
-          </div>
-        </div>
+        <ArticleList :articles="articles"
+                     :loading="articlesLoading"
+                     :view-mode="prefs.viewMode"
+                     :grouped="prefs.grouped"
+                     :keyword="prefs.keyword"
+                     :filter-status="prefs.filterStatus"
+                     :starred-only="prefs.starredOnly"
+                     :time-range="prefs.timeRange"
+                     :page="prefs.page"
+                     :total-pages="totalPages"
+                     :total="total"
+                     :limit="GROUPED_LIMIT"
+                     :selected-id="selectedArticle ? selectedArticle.id : null"
+                     @opened="onArticleOpened"
+                     @star="toggleStar"
+                     @toggle-read="toggleRead"
+                     @change-page="changePage" />
       </div>
     </main>
 
-    <input ref="opmlInput" type="file" accept=".opml,.xml" @change="importFeeds" class="hidden">
+    <AddFeedModal :open="showAddModal" :loading="addLoading"
+                  @close="showAddModal = false" @submit="addFeed" />
 
-    <div v-if="showAddModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div class="bg-white rounded-lg p-6 w-full max-w-md shadow-xl">
-        <h3 class="text-lg font-bold mb-4">添加 RSS 订阅源</h3>
-        <input v-model="newFeedUrl" type="text" placeholder="https://example.com/rss.xml" class="w-full px-3 py-2 border rounded mb-4 focus:ring-2 focus:ring-blue-500 outline-none">
-        <div class="flex justify-end space-x-2">
-          <button @click="showAddModal = false" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">取消</button>
-          <button @click="addFeed" :disabled="addLoading" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center">
-            <span v-if="addLoading" class="animate-spin mr-1"><i class="ph ph-spinner"></i></span>
-            添加
-          </button>
-        </div>
-      </div>
-    </div>
+    <EditFeedModal :open="showEditModal" :feed="editingFeed" :folders="folders" :loading="editLoading"
+                   @close="showEditModal = false" @save="saveFeed" @apply-suggest="applySuggestion" />
 
-    <div v-if="showEditModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div class="bg-white rounded-lg p-6 w-full max-w-md shadow-xl">
-        <h3 class="text-lg font-bold mb-4">修改订阅链接</h3>
-        <div class="text-sm text-gray-500 mb-3 truncate" :title="editingFeed?.title">当前订阅：{{ editingFeed?.title || 'Unknown Feed' }}</div>
-        <input v-model="editFeedUrl" type="text" placeholder="https://example.com/rss.xml" class="w-full px-3 py-2 border rounded mb-4 focus:ring-2 focus:ring-blue-500 outline-none">
-        <div class="flex justify-end space-x-2">
-          <button @click="showEditModal = false" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">取消</button>
-          <button @click="updateFeed" :disabled="editLoading" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center">
-            <span v-if="editLoading" class="animate-spin mr-1"><i class="ph ph-spinner"></i></span>
-            保存
-          </button>
-        </div>
-      </div>
-    </div>
+    <FolderPromptModal :open="showFolderModal" :title="folderModalMode === 'rename' ? '重命名分组' : '新建分组'"
+                       :initial="folderModalTarget ? folderModalTarget.name : ''"
+                       :loading="folderSaving"
+                       @close="showFolderModal = false" @submit="saveFolder" />
+
+    <StatusPanel :open="showStatusPanel" :loading="statusLoading" :refreshing="refreshing" :data="statusData"
+                 @close="showStatusPanel = false"
+                 @refresh-all="refreshAll"
+                 @refresh-feed="refreshFeed"
+                 @apply-suggest="applySuggestion"
+                 @edit="openEditFeed"
+                 @delete="deleteFeed"
+                 @cleanup="cleanup" />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { computed, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '../api'
+import { feedsApi, foldersApi, articlesApi, maintenanceApi, downloadOpml, errMsg } from '../api'
+import { useToast } from '../composables/useToast'
+import { useUiState } from '../composables/useUiState'
+import { useKeyboard } from '../composables/useKeyboard'
+import { openExternal } from '../utils/format'
+
+import Sidebar from '../components/Sidebar.vue'
+import AppHeader from '../components/AppHeader.vue'
+import ArticleList from '../components/ArticleList.vue'
+import AddFeedModal from '../components/AddFeedModal.vue'
+import EditFeedModal from '../components/EditFeedModal.vue'
+import FolderPromptModal from '../components/FolderPromptModal.vue'
+import StatusPanel from '../components/StatusPanel.vue'
+
+const GROUPED_LIMIT = 300
 
 const router = useRouter()
+const toast = useToast()
+const { prefs, saveScroll, getScroll } = useUiState()
 
-const isSidebarOpen = ref(false)
 const feeds = ref([])
+const folders = ref([])
 const articles = ref([])
-const selectedFeedId = ref(null)
-const filterStatus = ref('unread')
-const markingAllRead = ref(false)
-const showAddModal = ref(false)
-const newFeedUrl = ref('')
-const addLoading = ref(false)
-const showEditModal = ref(false)
-const editFeedUrl = ref('')
-const editingFeed = ref(null)
-const editLoading = ref(false)
-const fetching = ref(false)
-const articlesLoading = ref(false)
-const page = ref(1)
-const pageSize = ref(10)
+const total = ref(0)
 const totalPages = ref(1)
+const articlesLoading = ref(false)
+const refreshing = ref(false)
+const sidebarOpen = ref(false)
 
-const currentFeedTitle = computed(() => {
-  if (selectedFeedId.value === null) return '全部文章'
-  const feed = feeds.value.find(f => f.id === selectedFeedId.value)
-  return feed ? feed.title : '未知订阅源'
-})
-
-const selectedFeed = computed(() => {
-  return feeds.value.find(f => f.id === selectedFeedId.value) || null
-})
-
+const statusData = ref(null)
+const statusSummary = ref(null)
+const statusLoading = ref(false)
+const showStatusPanel = ref(false)
 const applyingSuggest = ref(false)
 const dismissedSuggestions = ref(new Set())
 
-const applySuggestion = async () => {
-  if (!selectedFeed.value || !selectedFeed.value.suggested_url) return
-  applyingSuggest.value = true
+const selectMode = ref(false)
+const selectedIds = ref([])
+
+const showAddModal = ref(false)
+const addLoading = ref(false)
+const showEditModal = ref(false)
+const editingFeed = ref(null)
+const editLoading = ref(false)
+const showFolderModal = ref(false)
+const folderModalMode = ref('create')
+const folderModalTarget = ref(null)
+const folderSaving = ref(false)
+
+const containerRef = ref(null)
+const headerRef = ref(null)
+const selectedIndex = ref(-1)
+const keywordInput = ref(prefs.keyword)
+
+// ---------- 集合 / 标题 ----------
+const currentTitle = computed(() => {
+  if (prefs.starredOnly) return '收藏'
+  if (prefs.selectedFolderId) {
+    const folder = folders.value.find(f => f.id === prefs.selectedFolderId)
+    return folder ? folder.name : '分组'
+  }
+  if (prefs.selectedFeedId) {
+    const feed = feeds.value.find(f => f.id === prefs.selectedFeedId)
+    return feed ? (feed.display_title || feed.title || feed.url) : '未知订阅源'
+  }
+  return '全部文章'
+})
+
+const resultInfo = computed(() => {
+  const parts = [`共 ${total.value} 篇`]
+  if (prefs.keyword) parts.push(`匹配「${prefs.keyword}」`)
+  if (prefs.filterStatus === 'unread') parts.push('仅未读')
+  else if (prefs.filterStatus === 'read') parts.push('仅已读')
+  if (prefs.starredOnly) parts.push('仅收藏')
+  const rangeLabel = { today: '今天', '3d': '近 3 天', '7d': '近 7 天' }[prefs.timeRange]
+  if (rangeLabel) parts.push(rangeLabel)
+  return parts.join(' · ')
+})
+
+const counts = computed(() => {
+  const unread = feeds.value.reduce((sum, feed) => sum + (feed.unread_count || 0), 0)
+  const ungrouped = feeds.value
+    .filter(feed => !feed.folder_id)
+    .reduce((sum, feed) => sum + (feed.unread_count || 0), 0)
+  return {
+    all: feeds.value.length,
+    unread,
+    ungrouped,
+    starred: statusSummary.value?.starred || 0,
+    failed: feeds.value.filter(feed => feed.is_failed).length,
+  }
+})
+
+const selectedArticle = computed(() => articles.value[selectedIndex.value] || null)
+
+const activeSuggestion = computed(() => {
+  const feed = feeds.value.find(f => f.id === prefs.selectedFeedId)
+  if (!feed || !feed.is_failed || !feed.suggested_url) return null
+  if (dismissedSuggestions.value.has(feed.id)) return null
+  return feed
+})
+
+// ---------- 数据加载 ----------
+const loadFeeds = async () => {
+  const res = await feedsApi.list()
+  if (res.data.code === 200) feeds.value = res.data.data || []
+}
+
+const loadFolders = async () => {
+  const res = await foldersApi.list()
+  if (res.data.code === 200) folders.value = res.data.data || []
+}
+
+const loadStatus = async () => {
+  statusLoading.value = true
   try {
-    const res = await api.post(`/api/feeds/${selectedFeed.value.id}/apply-suggest`)
+    const res = await feedsApi.status()
     if (res.data.code === 200) {
-      await loadFeeds()
-      await loadArticles()
-    } else {
-      alert(res.data.message)
+      statusData.value = res.data.data
+      statusSummary.value = res.data.data.summary
     }
   } catch (e) {
-    alert('替换失败: ' + (e.response?.data?.message || e.message))
+    if (showStatusPanel.value) toast.error(errMsg(e, '读取状态失败'))
   } finally {
-    applyingSuggest.value = false
+    statusLoading.value = false
   }
 }
 
-const dismissSuggestion = () => {
-  if (selectedFeed.value) {
-    dismissedSuggestions.value.add(selectedFeed.value.id)
+const queryParams = () => {
+  const params = {
+    page: prefs.page,
+    size: prefs.grouped ? GROUPED_LIMIT : prefs.pageSize,
+    read_status: prefs.filterStatus,
+    sort: prefs.sortOrder,
+    range: prefs.timeRange,
   }
-}
-
-const formatDate = (dateStr) => {
-  if (!dateStr) return ''
-  const date = new Date(dateStr)
-  return date.toLocaleDateString()
-}
-
-const stripHtml = (html) => {
-  if (!html) return ''
-  const tmp = document.createElement('DIV')
-  tmp.innerHTML = html
-  return tmp.textContent || tmp.innerText || ''
-}
-
-const getFeedName = (id) => {
-  const f = feeds.value.find(x => x.id === id)
-  return f ? f.title : 'Unknown'
-}
-
-const loadFeeds = async () => {
-  try {
-    const res = await api.get('/api/feeds')
-    if (res.data.code === 200) feeds.value = res.data.data
-  } catch (e) { console.error(e) }
+  if (prefs.keyword) params.q = prefs.keyword
+  if (prefs.starredOnly) params.starred = 'true'
+  if (prefs.selectedFeedId) params.feed_id = prefs.selectedFeedId
+  if (prefs.selectedFolderId) params.folder_id = prefs.selectedFolderId
+  if (prefs.grouped) params.group = 'feed'
+  return params
 }
 
 const loadArticles = async () => {
   articlesLoading.value = true
   try {
-    const params = { page: page.value, size: pageSize.value, read_status: filterStatus.value }
-    if (selectedFeedId.value !== null) params.feed_id = selectedFeedId.value
-    const res = await api.get('/api/articles', { params })
+    const res = await articlesApi.list(queryParams())
     if (res.data.code === 200) {
-      articles.value = res.data.data.articles
-      totalPages.value = res.data.data.total_pages
+      articles.value = res.data.data.articles || []
+      total.value = res.data.data.total_articles || 0
+      totalPages.value = res.data.data.total_pages || 1
+      if (!prefs.grouped && prefs.page > totalPages.value) {
+        prefs.page = totalPages.value
+        return loadArticles()
+      }
+      selectedIndex.value = articles.value.length ? 0 : -1
+      await nextTick()
+      if (containerRef.value) containerRef.value.scrollTop = getScroll(scrollKey.value)
     }
-  } catch (e) { console.error(e) }
-  finally { articlesLoading.value = false }
+  } catch (e) {
+    toast.error(errMsg(e, '加载文章失败'))
+  } finally {
+    articlesLoading.value = false
+  }
 }
 
-const addFeed = async () => {
-  if (!newFeedUrl.value) return
+const reloadAll = async () => {
+  await Promise.all([loadFeeds(), loadFolders()])
+  // 订阅被删除后回到「全部文章」
+  if (prefs.selectedFeedId && !feeds.value.some(f => f.id === prefs.selectedFeedId)) {
+    prefs.selectedFeedId = null
+  }
+  if (prefs.selectedFolderId && !folders.value.some(f => f.id === prefs.selectedFolderId)) {
+    prefs.selectedFolderId = null
+  }
+  await loadArticles()
+}
+
+// ---------- 滚动位置记忆 ----------
+const scrollKey = computed(() =>
+  JSON.stringify([
+    prefs.selectedFeedId, prefs.selectedFolderId, prefs.starredOnly,
+    prefs.filterStatus, prefs.sortOrder, prefs.timeRange, prefs.keyword,
+    prefs.viewMode, prefs.grouped, prefs.page,
+  ])
+)
+
+const onScroll = () => {
+  if (!containerRef.value) return
+  saveScroll(scrollKey.value, containerRef.value.scrollTop)
+}
+
+// ---------- 筛选与视图 ----------
+const filterSignature = computed(() =>
+  JSON.stringify([
+    prefs.selectedFeedId, prefs.selectedFolderId, prefs.starredOnly,
+    prefs.filterStatus, prefs.sortOrder, prefs.timeRange, prefs.keyword, prefs.grouped,
+  ])
+)
+
+watch([filterSignature, () => prefs.page], ([signature], [previous]) => {
+  if (signature !== previous) prefs.page = 1
+  loadArticles()
+})
+
+let keywordTimer = null
+const onKeywordInput = value => {
+  keywordInput.value = value
+  clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(() => {
+    prefs.keyword = value.trim()
+  }, 300)
+}
+
+const selectCollection = collection => {
+  sidebarOpen.value = false
+  if (collection === 'starred') {
+    prefs.starredOnly = true
+  } else {
+    prefs.starredOnly = false
+    prefs.selectedFeedId = null
+    prefs.selectedFolderId = null
+  }
+}
+
+const selectFeed = id => {
+  prefs.starredOnly = false
+  prefs.selectedFolderId = null
+  prefs.selectedFeedId = id
+  sidebarOpen.value = false
+}
+
+const selectFolder = id => {
+  prefs.starredOnly = false
+  prefs.selectedFeedId = null
+  prefs.selectedFolderId = id
+  sidebarOpen.value = false
+}
+
+const setFilter = value => { prefs.filterStatus = value }
+const setSort = value => { prefs.sortOrder = value }
+const setRange = value => { prefs.timeRange = value }
+const setViewMode = value => { prefs.viewMode = value }
+const toggleGrouped = () => { prefs.grouped = !prefs.grouped }
+const toggleStarredOnly = () => { prefs.starredOnly = !prefs.starredOnly }
+
+const changePage = page => {
+  if (page < 1 || page > totalPages.value) return
+  prefs.page = page
+  nextTick(() => {
+    if (containerRef.value) containerRef.value.scrollTop = 0
+  })
+}
+
+// ---------- 文章操作 ----------
+const onArticleOpened = article => {
+  // 卡片本身是 <a>，浏览器已经打开新标签，这里只同步已读状态
+  markAsRead(article)
+}
+
+const markAsRead = async article => {
+  if (article.is_read) return
+  article.is_read = true
+  const feed = feeds.value.find(f => f.id === article.feed_id)
+  if (feed && feed.unread_count > 0) feed.unread_count -= 1
+  try {
+    await articlesApi.markRead(article.id)
+  } catch (e) { /* 静默失败，下次刷新会纠正 */ }
+}
+
+const toggleRead = async article => {
+  const nextRead = !article.is_read
+  article.is_read = nextRead
+  const feed = feeds.value.find(f => f.id === article.feed_id)
+  if (feed) {
+    if (nextRead) feed.unread_count = Math.max(0, (feed.unread_count || 0) - 1)
+    else feed.unread_count = (feed.unread_count || 0) + 1
+  }
+  try {
+    if (nextRead) await articlesApi.markRead(article.id)
+    else await articlesApi.markUnread(article.id)
+    if (!nextRead && prefs.filterStatus === 'read') loadArticles()
+  } catch (e) {
+    toast.error(errMsg(e, '更新阅读状态失败'))
+  }
+}
+
+const toggleStar = async article => {
+  const nextStarred = !article.is_starred
+  article.is_starred = nextStarred
+  if (statusSummary.value) {
+    statusSummary.value.starred = Math.max(0, (statusSummary.value.starred || 0) + (nextStarred ? 1 : -1))
+  }
+  try {
+    if (nextStarred) await articlesApi.star(article.id)
+    else await articlesApi.unstar(article.id)
+    if (prefs.starredOnly && !nextStarred) loadArticles()
+  } catch (e) {
+    article.is_starred = !nextStarred
+    toast.error(errMsg(e, '收藏失败'))
+  }
+}
+
+const markAllRead = async () => {
+  const ok = await toast.confirm({
+    title: '标记全部已读',
+    message: '将把当前筛选范围内的所有未读文章标记为已读，确定继续？',
+    confirmText: '标记已读',
+  })
+  if (!ok) return
+
+  try {
+    const params = { ...queryParams() }
+    delete params.page
+    delete params.size
+    delete params.group
+    const res = await articlesApi.markAllRead(params)
+    toast.success(res.data.message || '已标记为已读')
+    articles.value.forEach(article => { article.is_read = true })
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, '操作失败'))
+  }
+}
+
+// ---------- 订阅管理 ----------
+const addFeed = async url => {
   addLoading.value = true
   try {
-    const res = await api.post('/api/feeds', { url: newFeedUrl.value })
-    if (res.data.code === 200) {
-      showAddModal.value = false
-      newFeedUrl.value = ''
-      await loadFeeds()
-      selectFeed(null)
-    } else { alert(res.data.message) }
-  } catch (e) { alert('添加失败') }
-  finally { addLoading.value = false }
-}
-
-const deleteFeed = async (id) => {
-  if (!confirm('确定删除?')) return
-  try {
-    const res = await api.delete(`/api/feeds/${id}`)
-    if (res.data.code === 200) {
-      if (selectedFeedId.value === id) selectedFeedId.value = null
-      await loadFeeds()
-      await loadArticles()
+    const res = await feedsApi.add(url)
+    toast.success(res.data.message || '订阅添加成功')
+    showAddModal.value = false
+    await reloadAll()
+    if (res.data.data?.id) {
+      selectFeed(res.data.data.id)
     }
-  } catch (e) { alert('删除失败') }
+  } catch (e) {
+    toast.error(errMsg(e, '添加失败'))
+  } finally {
+    addLoading.value = false
+  }
 }
 
-const showEditFeed = (feed) => {
-  editingFeed.value = feed
-  editFeedUrl.value = feed.url
+const openEditFeed = feed => {
+  const full = feeds.value.find(f => f.id === feed.id) || feed
+  editingFeed.value = full
+  showStatusPanel.value = false
   showEditModal.value = true
 }
 
-const updateFeed = async () => {
-  if (!editFeedUrl.value || !editingFeed.value) return
+const saveFeed = async payload => {
   editLoading.value = true
   try {
-    const res = await api.put(`/api/feeds/${editingFeed.value.id}`, { url: editFeedUrl.value })
-    if (res.data.code === 200) {
-      showEditModal.value = false
-      editingFeed.value = null
-      editFeedUrl.value = ''
-      await loadFeeds()
-      await loadArticles()
-    } else {
-      alert(res.data.message)
+    const changes = { custom_title: payload.custom_title }
+    if (payload.url && payload.url !== payload.original_url) changes.url = payload.url
+    await feedsApi.update(payload.id, changes)
+
+    if (payload.folder_id !== payload.original_folder_id) {
+      await feedsApi.batch({ action: 'move', ids: [payload.id], move_to: payload.folder_id })
     }
+
+    toast.success('保存成功')
+    showEditModal.value = false
+    await reloadAll()
   } catch (e) {
-    alert('修改失败: ' + (e.response?.data?.message || e.message))
+    toast.error(errMsg(e, '保存失败'))
   } finally {
     editLoading.value = false
   }
 }
 
-const triggerFetch = async () => {
-  fetching.value = true
-  try {
-    await api.get('/api/fetch')
-    await loadFeeds()
-    await loadArticles()
-  } catch (e) { console.error(e) }
-  finally { fetching.value = false }
-}
-
-const exportFeeds = () => {
-  const token = localStorage.getItem('rss_token')
-  fetch(api.defaults.baseURL + '/api/feeds/export', {
-    headers: { Authorization: `Bearer ${token}` }
+const deleteFeed = async feed => {
+  const name = feed.display_title || feed.title || feed.url
+  const ok = await toast.confirm({
+    title: '删除订阅',
+    message: `确定删除「${name}」吗？该订阅下的所有文章都会一并删除，且不可恢复。`,
+    confirmText: '删除',
+    danger: true,
   })
-    .then(res => res.blob())
-    .then(blob => {
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'rss-subscriptions.opml'
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-    })
-    .catch(() => alert('导出失败'))
+  if (!ok) return
+
+  try {
+    await feedsApi.remove(feed.id)
+    toast.success('订阅已删除')
+    showStatusPanel.value = false
+    await reloadAll()
+    await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '删除失败'))
+  }
 }
 
-const opmlInput = ref(null)
+const refreshFeed = async id => {
+  try {
+    const res = await feedsApi.batch({ action: 'refresh', ids: [id] })
+    const summary = res.data.data?.summary
+    toast.success(summary ? `刷新完成：新增 ${summary.new_articles} 篇` : '刷新完成')
+    await reloadAll()
+    await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '刷新失败'))
+  }
+}
 
-const importFeeds = async (e) => {
-  const file = e.target.files[0]
-  if (!file) return
+const refreshAll = async () => {
+  refreshing.value = true
+  try {
+    const res = await maintenanceApi.fetchAll()
+    const summary = res.data.data
+    if (summary && summary.total) {
+      const message = `${res.data.message}：成功 ${summary.succeeded}，失败 ${summary.failed}，新增 ${summary.new_articles} 篇`
+      summary.failed > 0 ? toast.warn(message) : toast.success(message)
+    } else {
+      toast.info(res.data.message || '暂无订阅源')
+    }
+    await reloadAll()
+    if (showStatusPanel.value) await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '更新失败'))
+  } finally {
+    refreshing.value = false
+  }
+}
+
+const openStatusPanel = async () => {
+  sidebarOpen.value = false
+  showStatusPanel.value = true
+  await loadStatus()
+}
+
+const applySuggestion = async id => {
+  applyingSuggest.value = true
+  try {
+    const res = await feedsApi.applySuggest(id)
+    toast.success(res.data.message || '已替换链接')
+    dismissedSuggestions.value.delete(id)
+    await reloadAll()
+    await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '替换失败'))
+  } finally {
+    applyingSuggest.value = false
+  }
+}
+
+const dismissSuggestion = id => {
+  dismissedSuggestions.value.add(id)
+}
+
+const cleanup = async days => {
+  const ok = await toast.confirm({
+    title: '清理历史文章',
+    message: `将删除「已读且超过 ${days} 天」的文章（未读与收藏不会被删除），确定继续？`,
+    confirmText: '开始清理',
+    danger: true,
+  })
+  if (!ok) return
+
+  try {
+    const res = await maintenanceApi.cleanup(days)
+    toast.success(res.data.message || '清理完成')
+    await reloadAll()
+    await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '清理失败'))
+  }
+}
+
+// ---------- 分组 ----------
+const openCreateFolder = () => {
+  folderModalMode.value = 'create'
+  folderModalTarget.value = null
+  showFolderModal.value = true
+}
+
+const openRenameFolder = folder => {
+  folderModalMode.value = 'rename'
+  folderModalTarget.value = folder
+  showFolderModal.value = true
+}
+
+const saveFolder = async name => {
+  folderSaving.value = true
+  try {
+    if (folderModalMode.value === 'rename' && folderModalTarget.value) {
+      await foldersApi.update(folderModalTarget.value.id, { name })
+      toast.success('分组已重命名')
+    } else {
+      await foldersApi.create(name)
+      toast.success('分组已创建')
+    }
+    showFolderModal.value = false
+    await loadFolders()
+    await loadFeeds()
+  } catch (e) {
+    toast.error(errMsg(e, '保存失败'))
+  } finally {
+    folderSaving.value = false
+  }
+}
+
+const deleteFolder = async folder => {
+  const feedCount = feeds.value.filter(feed => feed.folder_id === folder.id).length
+  const ok = await toast.confirm({
+    title: '删除分组',
+    message: feedCount > 0
+      ? `分组「${folder.name}」将被删除，其中 ${feedCount} 个订阅会移到「未分组」（订阅本身不会被删除）。`
+      : `确定删除空分组「${folder.name}」吗？`,
+    confirmText: '删除分组',
+    danger: true,
+  })
+  if (!ok) return
+
+  try {
+    await foldersApi.remove(folder.id)
+    toast.success('分组已删除')
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, '删除失败'))
+  }
+}
+
+const moveFolder = async ({ id, direction }) => {
+  const ids = folders.value.map(folder => folder.id)
+  const index = ids.indexOf(id)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= ids.length) return
+  const next = [...ids]
+  next.splice(index, 1)
+  next.splice(target, 0, id)
+  try {
+    await foldersApi.reorder(next)
+    await loadFolders()
+  } catch (e) {
+    toast.error(errMsg(e, '调整顺序失败'))
+  }
+}
+
+// ---------- 批量操作 ----------
+const toggleSelectMode = () => {
+  selectMode.value = !selectMode.value
+  selectedIds.value = []
+}
+
+const toggleSelected = id => {
+  const index = selectedIds.value.indexOf(id)
+  if (index >= 0) selectedIds.value.splice(index, 1)
+  else selectedIds.value.push(id)
+}
+
+const selectAllFeeds = () => {
+  selectedIds.value = selectedIds.value.length === feeds.value.length ? [] : feeds.value.map(feed => feed.id)
+}
+
+const runBatch = async ({ action, move_to }) => {
+  if (!selectedIds.value.length) {
+    toast.warn('请先选择订阅')
+    return
+  }
+
+  const ids = [...selectedIds.value]
+
+  if (action === 'delete') {
+    const ok = await toast.confirm({
+      title: '批量删除订阅',
+      message: `将删除 ${ids.length} 个订阅及其全部文章，且不可恢复。`,
+      confirmText: '删除',
+      danger: true,
+    })
+    if (!ok) return
+  }
+
+  try {
+    const res = await feedsApi.batch({ action, ids, move_to })
+    const summary = res.data.data?.summary
+    let message = res.data.message || '操作完成'
+    if (summary) message += `：新增 ${summary.new_articles} 篇`
+    toast.success(message)
+    if (action === 'delete') toggleSelectMode()
+    await reloadAll()
+    if (showStatusPanel.value) await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, '操作失败'))
+  }
+}
+
+const saveOrder = async items => {
+  try {
+    await feedsApi.reorder(items)
+    await loadFeeds()
+  } catch (e) {
+    toast.error(errMsg(e, '保存顺序失败'))
+    await loadFeeds()
+  }
+}
+
+// ---------- OPML ----------
+const importOpml = async file => {
   const formData = new FormData()
   formData.append('file', file)
   try {
-    const res = await api.post('/api/feeds/import', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })
-    if (res.data.code === 200) {
-      alert(res.data.message)
-      await loadFeeds()
-      selectFeed(null)
-    } else {
-      alert(res.data.message)
-    }
-  } catch (err) {
-    alert('导入失败: ' + (err.response?.data?.message || err.message))
-  } finally {
-    e.target.value = ''
-  }
-}
-
-const openArticle = async (article) => {
-  window.open(article.link, '_blank')
-  if (!article.is_read) {
-    article.is_read = true
-    const feed = feeds.value.find(f => f.id === article.feed_id)
-    if (feed && feed.unread_count > 0) feed.unread_count--
-    try { await api.patch(`/api/articles/${article.id}/read`) } catch (e) {}
-  }
-}
-
-const selectFeed = (id) => {
-  selectedFeedId.value = id
-  page.value = 1
-  isSidebarOpen.value = false
-  loadArticles()
-}
-
-const setFilter = (status) => {
-  filterStatus.value = status
-  page.value = 1
-  loadArticles()
-}
-
-const markAllRead = async () => {
-  if (!confirm('确定将当前列表中所有未读文章标记为已读？')) return
-  markingAllRead.value = true
-  try {
-    const params = {}
-    if (selectedFeedId.value !== null) params.feed_id = selectedFeedId.value
-    await api.post('/api/articles/mark-all-read', null, { params })
-    // 重置所有文章的本地状态
-    articles.value.forEach(a => { a.is_read = true })
-    // 重置 feed 未读计数
-    if (selectedFeedId.value !== null) {
-      const feed = feeds.value.find(f => f.id === selectedFeedId.value)
-      if (feed) feed.unread_count = 0
-    } else {
-      feeds.value.forEach(f => { f.unread_count = 0 })
-    }
-    await loadArticles()
+    const res = await feedsApi.importOpml(formData)
+    toast.success(res.data.message || '导入完成')
+    await reloadAll()
   } catch (e) {
-    alert('操作失败: ' + (e.response?.data?.message || e.message))
-  } finally {
-    markingAllRead.value = false
+    toast.error(errMsg(e, '导入失败'))
   }
 }
 
-const changePage = (newPage) => {
-  if (newPage < 1 || newPage > totalPages.value) return
-  page.value = newPage
-  loadArticles()
-  document.getElementById('article-container')?.scrollTo(0, 0)
+const exportOpml = async () => {
+  try {
+    await downloadOpml()
+    toast.success('已导出 OPML')
+  } catch (e) {
+    toast.error(errMsg(e, '导出失败'))
+  }
 }
 
-const logout = () => {
+const logout = async () => {
+  const ok = await toast.confirm({ title: '退出登录', message: '确定要退出当前账号吗？', confirmText: '退出' })
+  if (!ok) return
   localStorage.removeItem('rss_token')
   router.push('/login')
 }
 
-onMounted(() => {
-  loadFeeds()
-  loadArticles()
+// ---------- 键盘快捷键 ----------
+const anyModalOpen = () =>
+  showAddModal.value || showEditModal.value || showFolderModal.value || showStatusPanel.value || !!toast.state.confirm
+
+const scrollSelectedIntoView = () => {
+  nextTick(() => {
+    const element = containerRef.value?.querySelector(`[data-article-index="${selectedIndex.value}"]`)
+    if (element) element.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+const moveSelection = delta => {
+  if (!articles.value.length) return
+  const next = Math.min(Math.max(selectedIndex.value + delta, 0), articles.value.length - 1)
+  selectedIndex.value = next
+  scrollSelectedIntoView()
+}
+
+useKeyboard({
+  enabled: () => !anyModalOpen(),
+  onNext: () => moveSelection(1),
+  onPrev: () => moveSelection(-1),
+  onFirst: () => { selectedIndex.value = 0; scrollSelectedIntoView() },
+  onLast: () => { selectedIndex.value = articles.value.length - 1; scrollSelectedIntoView() },
+  onOpen: () => {
+    const article = selectedArticle.value
+    if (article) {
+      markAsRead(article)
+      openExternal(article.link)
+    }
+  },
+  onToggleRead: () => { if (selectedArticle.value) toggleRead(selectedArticle.value) },
+  onStar: () => { if (selectedArticle.value) toggleStar(selectedArticle.value) },
+  onRefresh: () => refreshAll(),
+  onSearch: () => headerRef.value?.focusSearch(),
+  onEscape: () => {
+    if (showStatusPanel.value) showStatusPanel.value = false
+    else if (showAddModal.value) showAddModal.value = false
+    else if (showEditModal.value) showEditModal.value = false
+    else if (showFolderModal.value) showFolderModal.value = false
+    else if (selectMode.value) toggleSelectMode()
+    else if (sidebarOpen.value) sidebarOpen.value = false
+  },
+})
+
+onMounted(async () => {
+  await Promise.all([loadFeeds(), loadFolders()])
+  await loadArticles()
+  loadStatus()
 })
 </script>

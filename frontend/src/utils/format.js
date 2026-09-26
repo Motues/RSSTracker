@@ -1,0 +1,65 @@
+// 通用格式化工具
+
+export const stripHtml = html => {
+  if (!html) return ''
+  const tmp = document.createElement('DIV')
+  tmp.innerHTML = html
+  const text = tmp.textContent || tmp.innerText || ''
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+const two = n => String(n).padStart(2, '0')
+
+export const formatDate = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+export const formatDateTime = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${formatDate(date)} ${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
+// 相对时间：刚刚 / 5 分钟前 / 3 小时前 / 2 天前 / 具体日期
+export const relativeTime = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const diff = Date.now() - date.getTime()
+  if (diff < 0) return formatDate(date)
+  const minutes = Math.floor(diff / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days} 天前`
+  return formatDate(date)
+}
+
+export const formatDuration = ms => {
+  if (!ms || ms <= 0) return '-'
+  if (ms < 1000) return `${ms} ms`
+  return `${(ms / 1000).toFixed(1)} s`
+}
+
+export const formatCount = n => {
+  if (n === null || n === undefined) return '0'
+  return String(n)
+}
+
+// 触发一次不带 Referer 的新标签页跳转
+export const openExternal = url => {
+  if (!url) return
+  const a = document.createElement('a')
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noreferrer noopener'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+}
