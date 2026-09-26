@@ -7,17 +7,21 @@ body {
 }
 
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 2px;
+  border-radius: 3px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #4b5563;
 }
 
 .line-clamp-2 {
@@ -27,6 +31,31 @@ body {
   overflow: hidden;
 }
 
+.line-clamp-1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .sidebar-transition {
   transition: transform 0.3s ease-in-out;
+}
+
+/* 键盘选中的文章卡片 */
+.article-selected {
+  box-shadow: 0 0 0 2px rgb(59 130 246 / 0.6);
+}
+
+/* 拖拽排序时的视觉提示 */
+.drop-indicator-top {
+  box-shadow: inset 0 2px 0 0 rgb(59 130 246 / 0.9);
+}
+
+.drop-indicator-bottom {
+  box-shadow: inset 0 -2px 0 0 rgb(59 130 246 / 0.9);
+}
+
+.dragging {
+  opacity: 0.5;
 }
