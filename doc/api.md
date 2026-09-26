@@ -1,0 +1,368 @@
+# API 文档
+
+- 基础地址：`http://<host>:14080`
+- 除 `POST /api/login` 外，所有接口都需要请求头 `Authorization: Bearer <token>`
+- 响应统一为 JSON：成功时 `code` 为 `200`，失败时为对应 HTTP 状态码（`400` / `401` / `404` / `429` / `500`）
+  ```json
+  { "code": 200, "message": "提示信息", "data": { } }
+  ```
+- 时间字段为 RFC3339 字符串（例如 `2026-09-26T20:44:19.123+08:00`）
+- 未带 Token 或 Token 失效：`401 { "code": 401, "message": "Invalid token" }`
+
+## 认证
+
+### `POST /api/login`
+
+请求体：
+
+```json
+{ "username": "admin", "password": "password" }
+```
+
+成功：
+
+```json
+{ "code": 200, "message": "Login successfully", "token": "<jwt>" }
+```
+
+失败（`400`，连续失败时会提示剩余次数）：
+
+```json
+{ "code": 400, "message": "用户名或密码错误，还可尝试 3 次" }
+```
+
+同一 IP 连续失败达到 `LOGIN_MAX_ATTEMPTS`（默认 5）后锁定 `LOGIN_LOCK_MINUTES`（默认 15 分钟）：
+
+```json
+{ "code": 429, "message": "登录失败次数过多，请 15 分钟后再试" }
+```
+
+## 订阅源
+
+### `GET /api/feeds`
+
+返回全部订阅，按「未分组优先 → 分组 → 组内排序」排列。
+
+```json
+{
+  "code": 200,
+  "data": [
+    {
+      "id": 1,
+      "url": "https://example.com/feed.xml",
+      "title": "Example Feed",
+      "display_title": "我的示例源",
+      "custom_title": "我的示例源",
+      "description": "订阅源描述",
+      "folder_id": 2,
+      "sort_order": 1,
+      "last_fetch": "2026-09-26T20:44:19+08:00",
+      "last_duration_ms": 412,
+      "fail_count": 0,
+      "is_failed": false,
+      "last_error": "",
+      "unread_count": 5,
+      "suggested_url": ""
+    }
+  ]
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `display_title` | 展示用标题：`custom_title` 非空时优先，否则用抓取到的 `title`，都为空时用 `url` |
+| `folder_id` | 所属分组，`null` 表示未分组 |
+| `sort_order` | 组内排序，越小越靠前 |
+| `last_error` | 最近一次抓取失败的原因（成功后清空） |
+| `last_duration_ms` | 最近一次抓取耗时（毫秒） |
+| `suggested_url` | 连续失败后自动探测到的替代链接 |
+
+### `POST /api/feeds`
+
+添加订阅。若传入的是网站首页（不是 feed 地址），会依次尝试：页面声明的 feed `<link>`、同目录常见路径、站点根常见路径；找到后按真实 feed 地址保存。
+
+请求体：
+
+```json
+{ "url": "https://example.com" }
+```
+
+成功（`discovered=true` 表示发生了自动发现，此时会同步完成首次抓取）：
+
+```json
+{
+  "code": 200,
+  "message": "已自动识别订阅链接并添加",
+  "data": {
+    "id": 3,
+    "url": "https://example.com/feed.xml",
+    "original_url": "https://example.com",
+    "discovered": true,
+    "title": "Example Feed",
+    "new_articles": 10
+  }
+}
+```
+
+失败（`400`）：
+
+| 场景 | message |
+|---|---|
+| 地址非法 | `链接格式不正确` / `仅支持 http/https 链接` |
+| 无法访问 | `无法访问该地址: ...` / `该地址返回 HTTP 404` |
+| 没有订阅 | `未找到有效的 RSS 订阅链接，请确认地址是否正确` |
+| 已存在 | `该订阅已存在` 或 `已自动找到订阅链接，但它已经在订阅列表里了：<url>` |
+
+> 首次抓取到的历史文章会被标记为已读，因此新订阅的 `unread_count` 通常为 0。
+
+### `PUT /api/feeds/:id`
+
+修改订阅链接与 / 或自定义标题，字段都可选。
+
+```json
+{ "url": "https://example.com/rss.xml", "custom_title": "我的博客" }
+```
+
+- `custom_title` 传空字符串表示恢复使用订阅源自带标题
+- `url` 变化时同样会做自动发现，并触发一次重新抓取
+- 成功返回 `data` 为更新后的订阅对象；冲突返回 `400`（`该链接已被其他订阅使用`）
+
+### `DELETE /api/feeds/:id`
+
+删除订阅及其全部文章，成功：`{ "code": 200, "message": "Feed deleted successfully" }`
+
+### `POST /api/feeds/batch`
+
+批量操作。
+
+```json
+{ "action": "delete", "ids": [1, 2, 3], "move_to": "2" }
+```
+
+| action | 说明 | 额外参数 |
+|---|---|---|
+| `delete` | 删除订阅及其文章 | - |
+| `mark_read` | 把所选订阅的全部文章标记为已读 | - |
+| `refresh` | 立即抓取所选订阅（同步等待，最长 90 秒） | - |
+| `move` | 移动到分组 | `move_to`：分组 ID 字符串，`"none"` 或空串表示未分组 |
+
+响应包含受影响数量，`refresh` 还会返回抓取汇总：
+
+```json
+{ "code": 200, "message": "刷新完成", "data": { "affected": 1, "summary": { "total": 1, "succeeded": 1, "failed": 0, "new_articles": 4, "timed_out": false } } }
+```
+
+### `POST /api/feeds/reorder`
+
+保存侧边栏拖拽后的分组归属与顺序（`folder_id` 为 `null` 表示未分组）。
+
+```json
+{
+  "items": [
+    { "id": 1, "folder_id": null, "sort_order": 1 },
+    { "id": 2, "folder_id": 3, "sort_order": 1 }
+  ]
+}
+```
+
+### `GET /api/feeds/status`
+
+抓取状态与诊断面板的数据源。
+
+```json
+{
+  "code": 200,
+  "data": {
+    "feeds": [
+      {
+        "id": 1,
+        "display_title": "Example Feed",
+        "url": "https://example.com/feed.xml",
+        "folder_id": 2,
+        "folder_name": "技术",
+        "last_fetch": "2026-09-26T20:44:19+08:00",
+        "last_duration_ms": 412,
+        "fail_count": 0,
+        "is_failed": false,
+        "last_error": "",
+        "suggested_url": "",
+        "unread_count": 5,
+        "article_count": 120,
+        "starred_count": 3
+      }
+    ],
+    "summary": {
+      "feeds": 12,
+      "folders": 3,
+      "articles": 2400,
+      "unread": 37,
+      "starred": 8,
+      "failed_feeds": 1,
+      "retention_days": 30,
+      "fetch_interval": "8h",
+      "concurrency": 4
+    }
+  }
+}
+```
+
+> 该接口会顺带用实际统计值纠正 `feeds.unread_count` 的漂移。
+
+### `GET /api/feeds/export`
+
+导出 OPML 2.0，按分组输出嵌套 `outline`；未分组的订阅放在顶层。响应为 `application/xml` 附件。
+
+### `POST /api/feeds/import`
+
+`multipart/form-data` 上传 OPML 文件，字段名为 `file`。
+
+- 递归解析 `<outline>`，分组层级用 `父 / 子` 形式写入分组名
+- 已存在的订阅会跳过
+- 导入完成后在后台并发抓取新订阅
+
+```json
+{
+  "code": 200,
+  "message": "导入完成：新增 12 个，跳过 3 个（已存在），新建分组 2 个",
+  "data": { "imported": 12, "skipped": 3, "new_folders": 2, "fetch_started": true, "background_sync": 12 }
+}
+```
+
+### `GET /api/feeds/:id/suggest` · `POST /api/feeds/:id/apply-suggest`
+
+获取 / 应用自动探测到的替代订阅链接。
+
+```json
+{ "code": 200, "data": { "suggested_url": "https://example.com/rss.xml" } }
+```
+
+## 分组
+
+### `GET /api/folders`
+
+```json
+{
+  "code": 200,
+  "data": [ { "id": 2, "name": "技术", "sort_order": 1, "feed_count": 4, "unread_count": 12 } ]
+}
+```
+
+### `POST /api/folders`
+
+```json
+{ "name": "技术" }
+```
+
+成功返回 `data: { "id": 2, "name": "技术", "sort_order": 1 }`；名称为空或重名返回 `400`。
+
+### `PUT /api/folders/:id`
+
+```json
+{ "name": "技术博客", "sort_order": 1 }
+```
+
+### `DELETE /api/folders/:id`
+
+- 默认：删除分组，其中的订阅移到「未分组」
+- `?with_feeds=true`：连同分组内的订阅及文章一起删除
+
+```json
+{ "code": 200, "message": "分组已删除，其中的订阅已移到未分组", "data": { "feeds": 4 } }
+```
+
+### `POST /api/folders/reorder`
+
+```json
+{ "ids": [3, 1, 2] }
+```
+
+## 文章
+
+### `GET /api/articles`
+
+| 查询参数 | 说明 | 默认 |
+|---|---|---|
+| `feed_id` | 只看某个订阅源 | - |
+| `folder_id` | 只看某个分组；`none` 表示只看未分组 | - |
+| `read_status` | `unread` / `read` / `all` | `unread` |
+| `starred` | `true` 只看收藏，`false` 只看未收藏 | - |
+| `q` | 关键词，匹配标题或摘要（`%` `_` 已转义） | - |
+| `range` | `all` / `today` / `3d` / `7d` / `30d`，按发布时间过滤 | `all` |
+| `sort` | `desc`（最新在前）/ `asc` | `desc` |
+| `group` | `feed` 时按 `feed_id` 排序，便于前端按源分节 | - |
+| `page` | 页码，从 1 开始 | `1` |
+| `size` | 每页数量，上限 500 | `10` |
+
+```json
+{
+  "code": 200,
+  "data": {
+    "total_articles": 37,
+    "total_pages": 4,
+    "current_page": 1,
+    "page_size": 10,
+    "articles": [
+      {
+        "id": 101,
+        "feed_id": 1,
+        "feed_title": "Example Feed",
+        "folder_id": 2,
+        "folder_name": "技术",
+        "guid": "post-1",
+        "title": "Example Article",
+        "link": "https://example.com/article.html",
+        "pub_date": "2026-09-26T20:44:19+08:00",
+        "description": "文章摘要",
+        "is_read": false,
+        "is_starred": false
+      }
+    ]
+  }
+}
+```
+
+> `total_pages` 为向上取整，`total_articles` 为 0 时返回 1，保证前端分页控件不会出现空白页。
+
+### `PATCH /api/articles/:id/read` · `PATCH /api/articles/:id/unread`
+
+标记已读 / 未读，并同步所属订阅的 `unread_count`。
+
+### `PATCH /api/articles/:id/star` · `PATCH /api/articles/:id/unstar`
+
+收藏 / 取消收藏，返回 `data: { "is_starred": true }`。
+
+### `POST /api/articles/mark-all-read`
+
+把**当前筛选范围**内的未读文章标记为已读，查询参数与 `GET /api/articles` 的筛选参数一致（`page` / `size` / `sort` / `group` 会被忽略）。
+
+```json
+{ "code": 200, "message": "已标记为已读", "data": { "affected": 12 } }
+```
+
+## 抓取与维护
+
+### `GET /api/fetch`
+
+手动触发全部订阅更新，**同步等待**抓取结束（最长 3 分钟），返回统计：
+
+```json
+{
+  "code": 200,
+  "message": "更新完成",
+  "data": { "total": 12, "succeeded": 11, "failed": 1, "new_articles": 8, "timed_out": false }
+}
+```
+
+### `POST /api/maintenance/cleanup`
+
+手动清理历史文章。默认删除「已读、未收藏且发布时间超过 `ARTICLE_RETENTION_DAYS` 天」的文章。
+
+| 查询参数 | 说明 | 默认 |
+|---|---|---|
+| `days` | 保留天数，`0` 表示不清理 | `ARTICLE_RETENTION_DAYS` |
+
+```json
+{ "code": 200, "message": "已清理 128 篇历史文章", "data": { "deleted": 128, "retention_days": 30 } }
+```

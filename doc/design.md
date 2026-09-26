@@ -1,265 +1,136 @@
-# RSS Tracker
+# RSS Tracker 设计文档
 
 ## 系统架构
 
-* 前端：Vue
+* 前端：Vue 3 + Vue Router + Tailwind CSS（SPA，Hash 路由，由后端托管静态文件）
 * 后端：Go + Gin
-* 数据库：SQLite
+* 数据库：SQLite（GORM + 纯 Go 驱动，WAL 模式）
+* 认证：JWT（HS256，1 小时有效）
 
 ## API
 
+完整字段与示例见 [api.md](api.md)，这里只列路由总览。
+
 | 方法 | 路由 | 功能 |
 | --- | --- | --- |
-| POST | `/api/login` | 登录 |
-| POST | `/api/feeds` | 添加新的 RSS 订阅源 |
-| GET | `/api/feeds` | 获取订阅列表，以及未读数统计 |
-| DELETE | `/api/feeds/:id` | 删除订阅 |
-| GET | `/api/articles` | 获取文章流（支持分页，筛选未读） |
+| POST | `/api/login` | 登录（带 IP 失败限流） |
+| GET | `/api/feeds` | 订阅列表（含分组、未读数、失败状态） |
+| POST | `/api/feeds` | 添加订阅，自动发现真实 feed 地址 |
+| PUT | `/api/feeds/:id` | 修改链接 / 自定义标题 |
+| DELETE | `/api/feeds/:id` | 删除订阅及其文章 |
+| POST | `/api/feeds/batch` | 批量删除 / 已读 / 刷新 / 移动分组 |
+| POST | `/api/feeds/reorder` | 保存拖拽后的顺序与分组 |
+| GET | `/api/feeds/status` | 抓取状态与诊断数据 |
+| GET | `/api/feeds/export` | 导出 OPML（保留分组层级） |
+| POST | `/api/feeds/import` | 导入 OPML |
+| GET | `/api/feeds/:id/suggest` | 获取自动探测到的替代链接 |
+| POST | `/api/feeds/:id/apply-suggest` | 应用替代链接 |
+| GET | `/api/folders` | 分组列表 |
+| POST | `/api/folders` | 新建分组 |
+| PUT | `/api/folders/:id` | 重命名 / 调整分组 |
+| DELETE | `/api/folders/:id` | 删除分组（可选连同订阅） |
+| POST | `/api/folders/reorder` | 保存分组顺序 |
+| GET | `/api/articles` | 文章流（分页 / 筛选 / 搜索 / 排序 / 分组） |
 | PATCH | `/api/articles/:id/read` | 标记已读 |
 | PATCH | `/api/articles/:id/unread` | 标记未读 |
-| GET | `/api/fetch` | 手动触发更新 |
+| PATCH | `/api/articles/:id/star` | 收藏 |
+| PATCH | `/api/articles/:id/unstar` | 取消收藏 |
+| POST | `/api/articles/mark-all-read` | 按当前筛选范围全部标记已读 |
+| GET | `/api/fetch` | 手动触发全部订阅更新（同步返回统计） |
+| POST | `/api/maintenance/cleanup` | 手动清理历史文章 |
 
-**接口说明**
+**接口约定**
 
-* 每次登录的时候会返回一个 token，用于后续的 API 请求
-* 请求头格式：`Authorization: Bearer <token>`
-* 错误处理：如果key无效，则返回状态码 `401 Unauthorized`
-    ```json
-    {
-        "code": 401,
-        "message": "Invalid token"
-    }
-    ```
-
-### 用户登录 `/api/login`
-
-* 方法：`POST`
-* 请求体（JSON）
-    ```json
-    {
-        "username": "admin",
-        "password": "password"
-    }
-    ```
-* 响应（JSON）  
-    如果登录成功，返回状态码200，并返回 token；失败时返回状态码400，并返回错误信息
-    ```json
-    {
-        "code": 200,
-        "message": "Login successfully",
-        "token": "<token>"
-    }
-    ```
-    ```json
-    {
-        "code": 400,
-        "message": "Invalid username or password"
-    }
-    ```
-
-### 添加订阅源 `/api/feeds`
-
-* 方法：`POST`
-* 请求体（JSON）
-    ```json
-    {
-        "url": "https://example.com/rss.xml"
-    }
-    ```
-* 响应
-    如果添加成功，返回状态码200；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Feed added successfully",
-    }
-    ```
-    ```json
-    {
-        "code": 400,
-        "message": "Invalid URL"
-    }
-    ```
-
-### 获取订阅列表 `/api/feeds`
-
-* 方法：`GET`
-* 响应（JSON）
-    如果获取成功，返回状态码200，并返回订阅列表；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Feed list",
-        "data": [
-            {
-                "id": 1,
-                "url": "https://example.com/rss.xml",
-                "title": "Example Feed",
-                "description": "This is an example RSS feed.",
-                "unread_count": 5, // 未读文章数
-            }
-        ]
-    }
-    ```
-
-### 删除订阅源 `/api/feeds/:id`
-
-* 方法：`DELETE`
-* 路径参数：`:id`
-* 响应
-    如果删除成功，返回状态码200；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Feed deleted successfully",
-    }
-    ```
-
-### 获取文章流 `/api/articles`
-
-* 方法：`GET`
-* 查询参数
-    * `feed_id`：可选，筛选特定订阅源
-    * `read_status`： 可选，`all` / `unread`，筛选已读文章或未读文章，默认为`unread`
-    * `page`：可选，页码，默认为1
-    * `size`：可选，每页数量，默认为10
-* 响应
-    如果获取成功，返回状态码200，并返回文章流；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Article list",
-        "data": {
-            "total_articles": 10,
-            "total_pages": 1,
-            "current_page": 1,
-            "articles": [
-                {
-                    "id": 101,
-                    "feed_id": 1,
-                    "title": "Example Article",
-                    "link": "https://example.com/article.html",
-                    "pub_date": "2023-01-01 00:00:00",
-                    "description": "This is an example article.",
-                    "is_read": false
-                }
-            ]
-        }
-    }
-    ```
-
-### 标记已读 `/api/articles/:id/read`
-
-* 方法：`PATCH`
-* 路径参数：`:id`
-* 响应
-    如果标记成功，返回状态码200；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Article marked as read",
-    }
-    ```
-
-### 标记未读 `/api/articles/:id/unread`
-
-* 方法：`PATCH`
-* 路径参数：`:id`
-* 响应
-    如果标记成功，返回状态码200；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Article marked as unread",
-    }
-    ```
-
-### 手动触发更新 `/api/fetch`
-
-* 方法：`GET`
-* 响应
-    如果触发成功，返回状态码200；失败时返回状态码400，并返回错误信息；token失效时返回状态码401
-    ```json
-    {
-        "code": 200,
-        "message": "Fetch completed",
-    }
-    ```
-
+* 登录返回 token，后续请求带 `Authorization: Bearer <token>`
+* 统一响应体：`{ "code": 200, "message": "...", "data": { } }`
+* Token 无效或过期返回 `401`
+  ```json
+  { "code": 401, "message": "Invalid token" }
+  ```
+* 分页参数：`page`（从 1 开始）、`size`（默认 10，上限 500）；`total_pages` 向上取整，
+  总数非 0 时不会出现空白页
 
 ## 表结构设计
 
-**订阅源表**
+### 分组表 `folders`
 
-表名称：`feeds`
-
-| 字段名 | 数据类型 | 约束 | 描述 |
+| 字段 | 类型 | 约束 | 描述 |
 | --- | --- | --- | --- |
-| id | INTEGER | NOT NULL | 自增主键 |
-| url | TEXT | NOT NULL | 订阅源 URL |
-| title | TEXT | | 订阅源标题 |
+| id | INTEGER | 主键 | 自增主键 |
+| name | TEXT | NOT NULL | 分组名称（唯一，业务层校验） |
+| sort_order | INTEGER | 默认 0 | 展示顺序，越小越靠前 |
+
+### 订阅源表 `feeds`
+
+| 字段 | 类型 | 约束 | 描述 |
+| --- | --- | --- | --- |
+| id | INTEGER | 主键 | 自增主键 |
+| url | TEXT | 唯一、非空 | 真实订阅源地址 |
+| title | TEXT | | 抓取到的标题 |
+| custom_title | TEXT | | 用户自定义标题，非空时优先展示，不被抓取覆盖 |
 | description | TEXT | | 订阅源描述 |
-| last_fetch | TIMESTAMP | 初始为创建时间 | 最后一次更新时间 |
-| unread_count | INTEGER | 初始为0 | 未读文章数 |
+| folder_id | INTEGER | 可空、索引 | 所属分组，NULL 表示未分组 |
+| sort_order | INTEGER | 默认 0 | 组内顺序 |
+| last_fetch | TIMESTAMP | | 最后一次成功抓取时间 |
+| last_duration_ms | INTEGER | | 最后一次抓取耗时（毫秒） |
+| unread_count | INTEGER | 默认 0 | 未读文章数（由 `feeds/status` 兜底纠正漂移） |
+| fail_count | INTEGER | 默认 0 | 连续失败次数 |
+| is_failed | BOOLEAN | 默认 false | 连续失败 ≥ 5 次置为 true |
+| last_error | TEXT | | 最近一次失败原因，成功后清空 |
+| suggested_url | TEXT | | 失效后自动探测到的替代链接 |
 
+### 文章表 `articles`
 
-**文章表**
-
-表名称：`articles`
-
-| 字段名 | 数据类型 | 约束 | 描述 |
+| 字段 | 类型 | 约束 | 描述 |
 | --- | --- | --- | --- |
-| id | INTEGER | NOT NULL | 自增主键 |
-| feed_id | INTEGER | NOT NULL | 外键，订阅源 ID，和 `feeds` 表的 `id` 字段关联 |
-| guid | TEXT | | 文章 GUID，根据link生成，唯一 |
-| title | TEXT |  | 文章标题 |
-| link | TEXT | | 文章链接 |
-| pub_date | TIMESTAMP | | 发布时间 |
-| description | TEXT | | 文章描述 |
-| is_read | BOOLEAN | 默认为false |是否已读 |
+| id | INTEGER | 主键 | 自增主键 |
+| feed_id | INTEGER | 索引 | 所属订阅源 |
+| guid | TEXT | 与 feed_id 组成复合唯一索引 | 文章唯一标识，缺失时用内容哈希兜底 |
+| title | TEXT | | 标题 |
+| link | TEXT | | 原文链接 |
+| pub_date | TIMESTAMP | 索引 | 发布时间（过滤与排序依据） |
+| description | TEXT | | 摘要 |
+| is_read | BOOLEAN | 默认 false、索引 | 是否已读 |
+| is_starred | BOOLEAN | 默认 false、索引 | 是否收藏 |
 
+> 复合唯一索引 `(feed_id, guid)` 取代了旧版的全局 `guid` 唯一索引，
+> 避免不同订阅源的相同 GUID 互相挤掉；升级时自动迁移并生成数据库备份。
 
-## 项目目录结构
+## 前端结构
 
-**前端**
-
-```bash
-frontend/
-├── src/
-│   ├── api/           # Axios 请求封装
-│   ├── components/    # 侧边栏、文章列表组件
-│   ├── store/         # Pinia 状态管理 (存储文章状态)
-│   └── views/         # 首页布局
-├── App.vue
-└── main.js
+```
+frontend/src/
+├── components/          # 展示组件
+│   ├── Sidebar.vue            # 分组树 + 订阅列表 + 拖拽排序 + 多选入口
+│   ├── FeedRow.vue            # 单个订阅行（可拖拽、可勾选）
+│   ├── BatchBar.vue           # 批量操作栏
+│   ├── AppHeader.vue          # 标题、搜索、筛选、排序、视图、主题
+│   ├── ArticleList.vue        # 列表 / 按源分组 / 骨架屏 / 空状态 / 分页
+│   ├── ArticleCard.vue        # 三种视图形态（卡片 / 紧凑 / 标题）
+│   ├── ArticleActionButtons.vue
+│   ├── SkeletonList.vue
+│   ├── AppToast.vue           # 全局提示与确认弹窗
+│   ├── BaseModal.vue          # 弹窗基础组件
+│   ├── AddFeedModal.vue / EditFeedModal.vue / FolderPromptModal.vue
+│   └── StatusPanel.vue        # 抓取状态与诊断面板
+├── composables/         # 组合式逻辑
+│   ├── useToast.js            # Toast 队列 + Promise 风格确认框
+│   ├── useTheme.js            # 亮色 / 暗色 / 跟随系统
+│   ├── useUiState.js          # 界面偏好与滚动位置持久化
+│   └── useKeyboard.js         # 键盘快捷键
+├── utils/format.js      # 时间/文本格式化、无 Referer 跳转
+├── views/               # Login / Dashboard（编排层）
+├── api/index.js         # Axios 实例与接口封装
+└── router/index.js
 ```
 
-**后端**
+设计要点：
 
-```bash
-backend/
-├── api/                # API 路由与控制器
-│   ├── handler/        # 具体业务逻辑函数 (Login, FeedHandler, etc.)
-│   └── middleware/     # 中间件 (JWT 验证, 日志, CORS)
-├── internal/           # 内部逻辑 (不对外暴露)
-│   ├── database/       # GORM 初始化与 SQLite 连接
-│   ├── model/          # 数据库实体定义
-│   ├── service/        # 核心业务逻辑 (RSS抓取逻辑, 密码验证)
-│   └── timer/          # 定时任务调度
-├── pkg/                # 工具类 (JWT封装, 响应格式封装)
-├── config/             # 配置管理 (读取 config.yaml 或环境变量)
-├── main.go             # 程序入口，初始化各个模块
-└── go.mod              # 依赖管理
-```
-
-**项目整体**
-
-```bash
-RSSTracker/
-├── doc                # 文档
-├── frontend/          # 前端
-└── backend/           # 后端
-```
+- **状态集中在 `views/Dashboard.vue`**，子组件只负责展示与事件上抛，不引入额外状态管理库
+- 界面偏好（视图、排序、筛选、页码、选中集合）与每个列表的滚动位置写入 `localStorage`，刷新后恢复现场
+- 文章卡片本身是 `<a target="_blank" rel="noreferrer noopener">`：中键新标签、悬浮看地址等原生行为可用，
+  同时不向目标站点发送 Referer
+- 所有交互反馈走 Toast / 确认弹窗，不再使用原生 `alert()` / `confirm()`
 
 ## 时序图
 
@@ -268,31 +139,42 @@ sequenceDiagram
     participant U as 前端 (Vue)
     participant A as 后端 (Gin)
     participant D as 数据库 (SQLite)
-    participant R as 外部 (RSS Feed)
+    participant R as 外部站点
 
     rect rgb(240, 240, 240)
     Note over U, A: 身份验证
     U->>A: POST /api/login (credentials)
-    A->>A: 校验密码并签名 Token
-    A-->>U: 返回 200 (Token)
+    A->>A: 限流检查 → 校验密码 → 签发 Token
+    A-->>U: 200 (Token) / 400 / 429
     end
 
     rect rgb(220, 240, 255)
-    Note over U, R: 订阅与抓取
+    Note over U, R: 添加订阅（含自动发现）
     U->>A: POST /api/feeds (URL + Token)
-    A->>R: 抓取 XML 数据
-    R-->>A: 返回 XML 内容
-    A->>D: 存储 Feed 信息与文章
-    A-->>U: 返回 200 (Success)
+    A->>R: 探测：直连 feed → 页面 link 标签 → 常见路径
+    R-->>A: 命中 RSS/Atom
+    A->>D: 写入 feeds
+    A->>R: 首次抓取
+    A->>D: 写入 articles（首屏标记为已读）
+    A-->>U: 200 (最终链接 + 标题 + 新增数)
     end
 
     rect rgb(230, 255, 230)
-    Note over U, D: 阅读逻辑
+    Note over U, D: 阅读与整理
+    U->>A: GET /api/articles (筛选/搜索/排序/分页)
+    A-->>U: 文章列表（含订阅源标题）
     U->>A: PATCH /api/articles/:id/read
-    A->>D: 状态改为 is_read=true
-    A->>D: feed.unread_count 减 1
-    D-->>A: OK
-    A-->>U: 返回 200
-    U->>U: window.open(article_link)
+    A->>D: is_read = true, unread_count -= 1
+    U->>A: PATCH /api/articles/:id/star
+    A->>D: is_starred = true
+    U->>A: POST /api/feeds/reorder (拖拽排序)
+    A->>D: 批量写入 folder_id / sort_order
+    U->>U: rel="noreferrer" 打开原文（不带 Referer）
+    end
+
+    rect rgb(255, 245, 235)
+    Note over A, D: 定时维护
+    A->>D: 定时并发抓取（重试 + 记录错误/耗时）
+    A->>D: 定时清理「已读且超过 N 天」的文章（未读与收藏保留）
     end
 ```
