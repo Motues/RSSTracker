@@ -1,6 +1,6 @@
 # RSS Tracker
 
-自托管的 RSS 订阅跟踪器，支持用户认证、订阅管理、文章阅读状态跟踪、OPML 导入导出。
+自托管的 RSS 订阅跟踪器：订阅管理（分组 / 自动发现）、文章搜索与筛选、收藏、暗色模式、批量操作、抓取状态诊断、历史文章自动清理。
 
 ## 技术栈
 
@@ -8,26 +8,42 @@
 |---|---|
 | **后端** | Go + Gin |
 | **前端** | Vue 3 + Vue Router + Tailwind CSS |
-| **数据库** | SQLite（纯 Go 驱动，无需 CGO） |
-| **认证** | JWT Token |
+| **数据库** | SQLite（纯 Go 驱动，无需 CGO，WAL 模式） |
+| **认证** | JWT Token（含登录失败限流） |
 | **RSS 解析** | gofeed |
 | **包管理** | pnpm（前端） |
 
 ## 功能
 
-- 添加 / 删除 RSS 订阅源
-- 文章列表查看（分页、按订阅源筛选、已读/未读切换）
-- 标记已读 / 未读
-- 手动触发更新
-- 定时自动抓取（默认 8 小时）
-- OPML 批量导出 / 导入
-- JWT 用户认证
+### 订阅源
+- 添加 / 删除 / 编辑订阅，支持**粘贴网站首页自动发现 RSS 地址**（页面声明的 feed、同目录常见路径、站点根常见路径）
+- **订阅分组（文件夹）**：新建 / 重命名 / 删除 / 排序，侧边栏拖拽可跨分组移动与排序
+- **自定义显示名称**：不会被后续抓取覆盖
+- **批量操作**：多选后批量标记已读 / 立即刷新 / 移动分组 / 删除
+- OPML 导出与导入，**保留分组层级**
+- 失效订阅自动探测替代链接，并给出「一键替换」
+
+### 文章
+- 分页列表，支持按订阅源 / 分组 / 已读状态 / 收藏 / 关键词 / 时间范围筛选与排序
+- 关键词搜索（标题 + 摘要）
+- **收藏（稍后读）**、标记已读 / 未读、全部已读（按当前筛选范围生效）
+- 三种视图：卡片 / 紧凑 / 标题，可**按订阅源分组展示**
+- 键盘快捷键：`j` `k` 上下移动、`Enter` / `o` 打开、`m` 切换已读、`s` 收藏、`g` / `G` 跳到首尾、`r` 刷新、`/` 聚焦搜索、`Esc` 关闭弹窗
+- 跳转外站不带 Referer（不暴露本站地址）
+
+### 运行与维护
+- 定时抓取：并发抓取 + 失败重试退避（默认 4 并发、3 次尝试），失败的订阅会记录错误原因
+- **抓取状态与诊断面板**：每个订阅的上次抓取时间、耗时、连续失败次数、错误详情、文章与未读统计
+- **历史文章自动清理**：默认删除「已读且超过 30 天」的文章，未读与收藏永不删除
+- 暗色模式（亮色 / 暗色 / 跟随系统，支持 `prefers-color-scheme`）
+- 界面偏好（视图、排序、筛选、页码、滚动位置）本地记忆
+- 刷新后回到原浏览位置
 
 ## 快速开始
 
 ### 环境要求
 
-- Go 1.19+
+- Go 1.25+（项目 `go.mod` 声明 `go 1.25.5`）
 - Node.js 18+（前端开发）
 - pnpm（前端包管理）
 
@@ -62,8 +78,16 @@ pnpm build        # 构建产物输出到 ../backend/dist/
 | `DB_PATH` | SQLite 数据库路径 | `./data/rss.db` |
 | `JWT_SECRET` | JWT 签名密钥 | `default-secret-key` |
 | `STATIC_PATH` | 前端静态文件目录 | `./dist` |
+| `FETCH_INTERVAL` | 定时抓取间隔，支持 `8h`、`30m`、`@every 8h` | `8h` |
+| `FETCH_CONCURRENCY` | 并发抓取的订阅源数量（1-10） | `4` |
+| `ARTICLE_RETENTION_DAYS` | 已读文章保留天数，`0` 表示不自动清理 | `30` |
+| `CLEANUP_INTERVAL_MINUTES` | 清理任务执行间隔（分钟） | `720` |
+| `LOGIN_MAX_ATTEMPTS` | 同一 IP 连续登录失败次数上限，`0` 表示不限制 | `5` |
+| `LOGIN_LOCK_MINUTES` | 触发上限后的锁定时长（分钟） | `15` |
 
 ## API 文档
+
+完整接口说明（含请求 / 响应示例）见 [doc/api.md](doc/api.md)。
 
 所有 API（除登录外）需要在请求头中带 Token：
 
@@ -71,30 +95,33 @@ pnpm build        # 构建产物输出到 ../backend/dist/
 Authorization: Bearer <token>
 ```
 
-### 认证
-
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `POST` | `/api/login` | 登录，返回 JWT Token |
-
-### 订阅源管理
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/feeds` | 获取订阅列表 |
-| `POST` | `/api/feeds` | 添加订阅源 |
-| `DELETE` | `/api/feeds/:id` | 删除订阅源 |
-| `GET` | `/api/feeds/export` | 导出 OPML |
+| `GET` | `/api/feeds` | 订阅列表（含分组、未读数、失败状态） |
+| `POST` | `/api/feeds` | 添加订阅（自动发现真实 feed 地址） |
+| `PUT` | `/api/feeds/:id` | 修改订阅链接 / 自定义标题 |
+| `DELETE` | `/api/feeds/:id` | 删除订阅及其文章 |
+| `POST` | `/api/feeds/batch` | 批量删除 / 已读 / 刷新 / 移动分组 |
+| `POST` | `/api/feeds/reorder` | 保存拖拽后的顺序与分组 |
+| `GET` | `/api/feeds/status` | 抓取状态与诊断数据 |
+| `GET` | `/api/feeds/export` | 导出 OPML（保留分组） |
 | `POST` | `/api/feeds/import` | 导入 OPML（multipart 上传） |
-
-### 文章管理
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/articles` | 获取文章列表（支持 `feed_id`、`read_status`、`page`、`size`） |
+| `GET` | `/api/feeds/:id/suggest` | 获取自动探测到的替代链接 |
+| `POST` | `/api/feeds/:id/apply-suggest` | 应用替代链接 |
+| `GET` | `/api/folders` | 分组列表（含订阅数与未读数） |
+| `POST` | `/api/folders` | 新建分组 |
+| `PUT` | `/api/folders/:id` | 重命名 / 调整分组 |
+| `DELETE` | `/api/folders/:id` | 删除分组（`?with_feeds=true` 连同订阅） |
+| `POST` | `/api/folders/reorder` | 保存分组顺序 |
+| `GET` | `/api/articles` | 文章列表（筛选 / 搜索 / 排序 / 分组） |
 | `PATCH` | `/api/articles/:id/read` | 标记已读 |
 | `PATCH` | `/api/articles/:id/unread` | 标记未读 |
-| `GET` | `/api/fetch` | 手动触发全部订阅更新 |
+| `PATCH` | `/api/articles/:id/star` | 收藏 |
+| `PATCH` | `/api/articles/:id/unstar` | 取消收藏 |
+| `POST` | `/api/articles/mark-all-read` | 按筛选范围全部标记已读 |
+| `GET` | `/api/fetch` | 手动触发全部订阅更新（同步返回统计） |
+| `POST` | `/api/maintenance/cleanup` | 手动清理历史文章（`?days=30`） |
 
 ## 项目结构
 
@@ -102,28 +129,29 @@ Authorization: Bearer <token>
 RSSTracker/
 ├── backend/
 │   ├── api/
-│   │   ├── handler/       # 业务处理函数
-│   │   └── middleware/    # 认证、CORS 中间件
+│   │   ├── handler/       # 业务处理函数（handlers/articles/feeds/folders/opml）
+│   │   └── middleware/    # 认证、CORS、登录限流
 │   ├── config/            # 配置管理
 │   ├── internal/
-│   │   ├── database/      # 数据库模型和初始化
-│   │   ├── service/       # RSS 抓取核心逻辑
-│   │   └── timer/         # 定时任务
+│   │   ├── database/      # 数据库模型、初始化与结构迁移
+│   │   ├── service/       # 抓取、自动发现、清理
+│   │   └── timer/         # 定时任务（抓取 + 清理）
 │   ├── utils/             # JWT、日志工具
 │   ├── dist/              # 前端构建产物（自动生成）
-│   ├── main.go
-│   └── go.mod
+│   └── main.go
 ├── frontend/
 │   ├── src/
+│   │   ├── components/    # 侧边栏、文章列表、卡片、弹窗、Toast 等
+│   │   ├── composables/   # Toast、主题、界面偏好、快捷键
+│   │   ├── utils/         # 格式化与工具函数
 │   │   ├── views/         # 页面组件
 │   │   ├── router/        # 路由配置
-│   │   ├── api/           # Axios 实例
-│   │   ├── App.vue
-│   │   └── main.js
+│   │   └── api/           # Axios 实例与接口封装
+│   ├── public/            # favicon 等静态资源
 │   ├── index.html
-│   ├── vite.config.js
-│   └── package.json
+│   └── vite.config.js
 └── doc/
+    ├── api.md             # 完整 API 文档
     ├── backend.md         # 后端架构说明
     └── design.md          # 设计文档
 ```
@@ -157,3 +185,7 @@ git push origin v1.0.0
 - 首次运行会自动创建数据库文件
 - 建议修改默认的 `JWT_SECRET` 和管理员密码
 - 前端静态文件默认从 `backend/dist/` 目录加载
+- 从旧版本升级时会自动修复 `articles.guid` 全局唯一索引（改为 `(feed_id, guid)` 复合唯一索引），
+  迁移前会在数据库同目录生成 `rss.db.bak-<时间戳>` 备份
+- 首次添加订阅时，该订阅的历史文章会被标记为已读（避免一次性刷出大量未读）
+- 站点没有订阅链接时会直接报错，不会保存无效订阅
