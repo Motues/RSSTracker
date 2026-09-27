@@ -34,8 +34,15 @@
 ### 运行与维护
 - 定时抓取：并发抓取 + 失败重试退避（默认 4 并发、3 次尝试），失败的订阅会记录错误原因
 - **抓取状态与诊断面板**：每个订阅的上次抓取时间、耗时、连续失败次数、错误详情、文章与未读统计
-- **历史文章自动清理**：默认删除「已读且超过 30 天」的文章，未读与收藏永不删除
+- **设置面板**（顶栏齿轮）：保留天数与范围、抓取并发数、抓取间隔都能在界面上改，改完立即生效、重启后保留
+  - 保留期预设 7 天 / 30 天 / 3 个月 / 半年 / 1 年 / 不自动清理，也可自己填
+  - 清理范围可选「仅已读」（未读与收藏保留）或「全部」（收藏仍保留）
+  - 并发数按服务器 CPU 核心数与可用内存给出建议值（上限 32），可自己填
+  - 抓取间隔支持 `30m` / `8h` / `@every 8h` / 标准 cron，改完无需重启
+- **历史文章自动清理**：默认删除「已读且超过 30 天」的文章，未读与收藏永不删除。
+  被清理的文章会记入删除记录，**下次更新不会被重新写回**（也不会重新变成未读）
 - 暗色模式（亮色 / 暗色 / 跟随系统，支持 `prefers-color-scheme`）
+- 移动端适配：侧边栏抽屉按**动态视口高度**（`100dvh`）布局并避开刘海屏安全区，底部内容不会被地址栏遮住
 - 界面偏好（视图、排序、筛选、页码、滚动位置）本地记忆
 - 刷新后回到原浏览位置
 
@@ -79,11 +86,14 @@ pnpm build        # 构建产物输出到 ../backend/dist/
 | `JWT_SECRET` | JWT 签名密钥 | `default-secret-key` |
 | `STATIC_PATH` | 前端静态文件目录 | `./dist` |
 | `FETCH_INTERVAL` | 定时抓取间隔，支持 `8h`、`30m`、`@every 8h` | `8h` |
-| `FETCH_CONCURRENCY` | 并发抓取的订阅源数量（1-10） | `4` |
-| `ARTICLE_RETENTION_DAYS` | 已读文章保留天数，`0` 表示不自动清理 | `30` |
+| `FETCH_CONCURRENCY` | 并发抓取的订阅源数量（1-32） | `4` |
+| `ARTICLE_RETENTION_DAYS` | 历史文章保留天数，`0` 表示不自动清理 | `30` |
 | `CLEANUP_INTERVAL_MINUTES` | 清理任务执行间隔（分钟） | `720` |
 | `LOGIN_MAX_ATTEMPTS` | 同一 IP 连续登录失败次数上限，`0` 表示不限制 | `5` |
 | `LOGIN_LOCK_MINUTES` | 触发上限后的锁定时长（分钟） | `15` |
+
+> `FETCH_INTERVAL` / `FETCH_CONCURRENCY` / `ARTICLE_RETENTION_DAYS` 同时可以在界面「设置」里修改，
+> 环境变量只作为**默认值**：改动会写进数据库，重启后依然生效。
 
 ## API 文档
 
@@ -121,7 +131,9 @@ Authorization: Bearer <token>
 | `PATCH` | `/api/articles/:id/unstar` | 取消收藏 |
 | `POST` | `/api/articles/mark-all-read` | 按筛选范围全部标记已读 |
 | `GET` | `/api/fetch` | 手动触发全部订阅更新（同步返回统计） |
-| `POST` | `/api/maintenance/cleanup` | 手动清理历史文章（`?days=30`） |
+| `POST` | `/api/maintenance/cleanup` | 手动清理历史文章（`?days=30&scope=read`） |
+| `GET` | `/api/settings` | 读取运行时设置、取值范围与服务器检测信息 |
+| `PUT` | `/api/settings` | 修改保留策略 / 并发数 / 抓取间隔 |
 
 ## 项目结构
 

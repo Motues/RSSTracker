@@ -25,13 +25,14 @@ Vue 3 SPA 提供界面。支持订阅分组、文章搜索/筛选/收藏、暗�
 RSSTracker/
 ├── backend/
 │   ├── api/
-│   │   ├── handler/        # handlers(登录/通用) articles feeds folders opml
+│   │   ├── handler/        # handlers(登录/通用) articles feeds folders opml settings
 │   │   └── middleware/     # auth(JWT) cors ratelimit(登录限流)
-│   ├── config/             # 环境变量配置
+│   ├── config/             # 环境变量配置（作为运行时设置的默认值）
 │   ├── internal/
 │   │   ├── database/       # models.go(模型) db.go(连接 + 结构迁移)
 │   │   ├── service/        # rss(抓取/重试/并发) discover(自动发现) cleanup(清理)
-│   │   └── timer/          # cron.go 定时抓取 + 定时清理
+│   │   ├── settings/       # 运行时设置(保留策略/并发/间隔) + 服务器信息检测
+│   │   └── timer/          # cron.go 定时抓取 + 定时清理（抓取间隔可运行时重排）
 │   ├── utils/              # JWT、日志
 │   ├── dist/               # 前端构建产物（gitignore，由 Vite 生成）
 │   └── main.go             # 入口 + 路由注册
@@ -55,7 +56,8 @@ RSSTracker/
 - **订阅**：添加（粘贴网站首页会自动发现真实 feed 地址）、编辑链接/自定义标题、删除、分组（文件夹）与拖拽排序、批量操作、OPML 导入导出（保留层级）
 - **文章**：分页列表、按订阅源/分组/已读/收藏/关键词/时间范围筛选、排序、收藏、已读切换、三种视图（卡片/紧凑/标题）、按订阅源分组展示
 - **界面**：暗色模式（亮/暗/跟随系统）、键盘快捷键、界面偏好与滚动位置本地记忆、Toast 与确认弹窗
-- **维护**：并发抓取 + 失败重试退避 + 错误记录、失效订阅替代链接探测、抓取状态诊断面板、历史文章自动清理
+- **维护**：并发抓取 + 失败重试退避 + 错误记录、失效订阅替代链接探测、抓取状态诊断面板、历史文章自动清理（删除后不会复活）
+- **设置**：顶栏齿轮打开「设置」弹窗，可改保留天数/范围、抓取并发数（按 CPU 与内存给建议）、抓取间隔（改完立即重排定时任务）
 
 ## 数据库设计
 
@@ -67,7 +69,7 @@ RSSTracker/
 
 `id` / `url`(唯一) / `title` / `custom_title`(优先展示且不被抓取覆盖) / `description` /
 `folder_id`(可空) / `sort_order` / `last_fetch` / `last_duration_ms` / `unread_count` /
-`fail_count` / `is_failed` / `last_error` / `suggested_url`
+`fail_count` / `is_failed` / `last_error` / `suggested_url` / `has_synced`(是否成功抓取过，用于判断首次同步)
 
 ### `articles`
 
@@ -75,6 +77,17 @@ RSSTracker/
 
 > **`(feed_id, guid)` 是复合唯一索引**，取代了旧版的全局 `guid` 唯一索引（旧版会让不同订阅源的相同 GUID 互相挤掉）。
 > 启动时会自动检测旧索引并重建表，迁移前用 `VACUUM INTO` 生成 `rss.db.bak-<时间戳>` 备份。
+
+### `article_tombstones`（删除记录）
+
+`id` / `feed_id`+`guid`(复合唯一) / `removed_at`。清理掉的文章在这里留一条墓碑，
+抓取时命中即跳过，解决"删掉的老文章下次更新又回来并变成未读"；超过当前保留期后回收。
+删除订阅时会一并清掉它名下的墓碑。
+
+### `settings`（运行时设置）
+
+`name`(主键) / `value` 键值对：`retention_days` / `retention_scope`(read|all) /
+`fetch_concurrency`(1-32) / `fetch_interval`。环境变量只是默认值，界面里改过的值落库并立即生效。
 
 ## 开发指南
 
@@ -109,9 +122,9 @@ pnpm build            # 产物输出到 ../backend/dist
 | `DB_PATH` | `./data/rss.db` | SQLite 路径 |
 | `JWT_SECRET` | `default-secret-key` | JWT 签名密钥 |
 | `STATIC_PATH` | `./dist` | 前端产物目录 |
-| `FETCH_INTERVAL` | `8h` | 定时抓取间隔，支持 `8h` / `30m` / `@every 8h` |
-| `FETCH_CONCURRENCY` | `4` | 并发抓取数（1-10） |
-| `ARTICLE_RETENTION_DAYS` | `30` | 已读文章保留天数，`0` 关闭自动清理 |
+| `FETCH_INTERVAL` | `8h` | 定时抓取间隔，支持 `8h` / `30m` / `@every 8h`（界面可改，环境变量只是默认值） |
+| `FETCH_CONCURRENCY` | `4` | 并发抓取数（1-32，界面可改） |
+| `ARTICLE_RETENTION_DAYS` | `30` | 历史文章保留天数，`0` 关闭自动清理（界面可改） |
 | `CLEANUP_INTERVAL_MINUTES` | `720` | 清理任务间隔 |
 | `LOGIN_MAX_ATTEMPTS` | `5` | 同 IP 连续登录失败上限，`0` 不限制 |
 | `LOGIN_LOCK_MINUTES` | `15` | 触发上限后的锁定时长 |
@@ -131,7 +144,12 @@ pnpm build            # 产物输出到 ../backend/dist
   参考 `internal/database/db.go` 中 `rebuildArticleTable` 的建新表→复制→替换写法），并在动数据前备份
 - **抓取失败计数只在整轮结束后记一次**（不要在每次重试里累加），否则订阅会被过早标记为失效
 - **手动刷新是同步等待**（最长 3 分钟），前端相应请求超时设为 `FETCH_TIMEOUT`
-- **首次同步的文章默认标记为已读**（避免一次性刷出几百条未读）；未读只统计后续新增
+- **首次同步的文章默认标记为已读**（以 `feeds.has_synced` 判断，不要用「文章数为 0」，文章被清理干净会误判）；
+  未读只统计后续新增
+- **清理必须写墓碑**：`CleanupOldArticles` 删文章前先把 `(feed_id, guid)` 写进 `article_tombstones`，
+  抓取时同时过滤墓碑与超出保留期的条目，否则老文章会被重新写回并变成未读
+- **设置改动要立即生效**：改并发调 `service.ConfigureConcurrency`，改间隔调 `Scheduler.UpdateFetchInterval`；
+  设置校验用 `settings.Validate`（严格报错），`settings.Normalize` 只用于读取环境变量/历史值
 
 ## 验证方式
 
@@ -141,10 +159,13 @@ pnpm build            # 产物输出到 ../backend/dist
 
 | 脚本 | 断言 |
 | --- | --- |
-| `api-test.ps1` | 96 项后端接口 |
-| `cdp-test.mjs` | 38 项界面交互（真实点击、0 JS 运行时错误） |
+| `api-test.ps1` | 127 项后端接口（含设置接口、墓碑防复活、保留范围） |
+| `cdp-test.mjs` | 46 项界面交互（真实点击、0 JS 运行时错误，含设置面板与移动端侧边栏布局） |
 | `migration-test.ps1` | 10 项旧库迁移 |
-| `screenshot.mjs` | 亮/暗/状态面板/移动端截图 |
+| `screenshot.mjs` | 亮/暗/状态面板/移动端/移动端侧边栏截图 |
+
+> `api-test.ps1` 是 **ASCII only** 的（PowerShell 5.1 会按 ANSI 读文件）：
+> 在里面写中文注释可能吃掉下一行代码，新增内容请用英文注释。
 
 跑法、前置条件与坑（例如"限流会锁 IP，跑界面套件前要重启后端"）见 `scripts/e2e/README.md`。
 
