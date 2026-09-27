@@ -101,7 +101,8 @@
     "original_url": "https://example.com",
     "discovered": true,
     "title": "Example Feed",
-    "new_articles": 10
+    "new_articles": 10,
+    "skipped_old": 4
   }
 }
 ```
@@ -116,6 +117,7 @@
 | 已存在 | `该订阅已存在` 或 `已自动找到订阅链接，但它已经在订阅列表里了：<url>` |
 
 > 首次抓取到的历史文章会被标记为已读，因此新订阅的 `unread_count` 通常为 0。
+> 发布时间早于保留期（`retention_days`）的条目会被跳过，计入 `skipped_old`。
 
 ### `PUT /api/feeds/:id`
 
@@ -201,7 +203,8 @@
       "starred": 8,
       "failed_feeds": 1,
       "retention_days": 30,
-      "fetch_interval": "8h",
+      "retention_scope": "read",
+      "fetch_interval": "@every 8h",
       "concurrency": 4
     }
   }
@@ -351,18 +354,87 @@
 {
   "code": 200,
   "message": "更新完成",
-  "data": { "total": 12, "succeeded": 11, "failed": 1, "new_articles": 8, "timed_out": false }
+  "data": { "total": 12, "succeeded": 11, "failed": 1, "new_articles": 8, "skipped_old": 23, "timed_out": false }
 }
 ```
 
+- `skipped_old`：本次抓取被跳过的条目数（发布时间早于保留期，或此前已被清理删除）。
+- 并发数取自运行时设置（`GET /api/settings`）。
+
 ### `POST /api/maintenance/cleanup`
 
-手动清理历史文章。默认删除「已读、未收藏且发布时间超过 `ARTICLE_RETENTION_DAYS` 天」的文章。
+手动清理历史文章。默认使用运行时设置里的保留天数与保留范围。
 
 | 查询参数 | 说明 | 默认 |
 |---|---|---|
-| `days` | 保留天数，`0` 表示不清理 | `ARTICLE_RETENTION_DAYS` |
+| `days` | 保留天数，`0` 表示不清理 | 设置里的 `retention_days` |
+| `scope` | `read` 只删已读；`all` 超期的都删（收藏始终保留） | 设置里的 `retention_scope` |
+
+删除前会把 `(feed_id, guid)` 写进 `article_tombstones`，所以**被清理掉的文章在后续抓取中不会被重新写回**，也不会重新变成未读。
 
 ```json
-{ "code": 200, "message": "已清理 128 篇历史文章", "data": { "deleted": 128, "retention_days": 30 } }
+{ "code": 200, "message": "已清理 128 篇历史文章", "data": { "deleted": 128, "retention_days": 30, "scope": "read" } }
+```
+
+## 运行时设置
+
+### `GET /api/settings`
+
+读取当前设置、环境变量默认值、取值范围、预设以及服务器检测信息（用于给出并发建议）。
+
+```json
+{
+  "code": 200,
+  "data": {
+    "settings": {
+      "retention_days": 30,
+      "retention_scope": "read",
+      "fetch_concurrency": 4,
+      "fetch_interval": "@every 8h"
+    },
+    "defaults": { "retention_days": 30, "retention_scope": "read", "fetch_concurrency": 4, "fetch_interval": "@every 8h" },
+    "limits": { "min_concurrency": 1, "max_concurrency": 32, "max_retention_days": 3650, "min_interval_minutes": 1 },
+    "presets": {
+      "retention": [{ "days": 7, "label": "7 天" }, { "days": 90, "label": "3 个月" }, { "days": 0, "label": "不自动清理" }],
+      "interval": ["30m", "1h", "4h", "8h", "12h", "24h"],
+      "scope": [{ "value": "read", "label": "仅已读（未读与收藏保留）" }]
+    },
+    "server": {
+      "cpu_cores": 4,
+      "memory_total_mb": 8192,
+      "memory_available_mb": 5120,
+      "feeds": 12,
+      "articles": 2400,
+      "removed_records": 137,
+      "go_version": "go1.25.0",
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "recommended_concurrency": 12,
+    "recommend_reason": "4 核 × 4，可用内存 5120MB，订阅源只有 12 个"
+  }
+}
+```
+
+> `memory_*` 在 Linux（读 `/proc/meminfo`）与 Windows（`GlobalMemoryStatusEx`）上有值，
+> 其它平台为 `0`（前端显示「不可读取」，建议值只按 CPU 核心数与订阅源数量计算）。
+
+### `PUT /api/settings`
+
+部分更新，请求体里只带要改的字段：
+
+```json
+{ "retention_days": 90, "retention_scope": "read", "fetch_concurrency": 12, "fetch_interval": "4h" }
+```
+
+- 校验失败（并发超出 1-32、保留天数超出 0-3650、间隔非法）返回 `400`。
+- `fetch_interval` 支持 `30m` / `8h` / `@every 8h` / 标准 cron（如 `0 */6 * * *`），保存后**立即重排定时任务，无需重启**。
+- 修改并发数会同步调整抓取用的 HTTP 连接池。
+
+```json
+{
+  "code": 200,
+  "message": "设置已保存，抓取间隔已生效",
+  "data": { "settings": { "retention_days": 90, "retention_scope": "read", "fetch_concurrency": 12, "fetch_interval": "@every 4h" }, "rescheduled": true }
+}
 ```

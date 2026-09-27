@@ -16,14 +16,15 @@
 ```bash
 backend/
 ├── api/
-│   ├── handler/        # 业务逻辑：handlers(登录/通用) articles feeds folders opml
+│   ├── handler/        # 业务逻辑：handlers(登录/通用) articles feeds folders opml settings
 │   └── middleware/     # auth(JWT) cors ratelimit(登录限流)
 ├── internal/
 │   ├── database/       # 模型定义、连接初始化、结构迁移
 │   ├── service/        # rss(抓取/重试/并发) discover(自动发现) cleanup(历史清理)
-│   └── timer/          # 定时任务注册（定时抓取 + 定时清理）
+│   ├── settings/       # 运行时设置（保留策略/并发/抓取间隔）+ 服务器信息检测
+│   └── timer/          # 定时任务注册（定时抓取 + 定时清理，抓取间隔可运行时重排）
 ├── utils/              # JWT、日志
-├── config/             # 环境变量配置
+├── config/             # 环境变量配置（作为设置的默认值）
 ├── main.go             # 入口：初始化 → 路由注册 → 静态文件托管
 └── go.mod
 ```
@@ -40,7 +41,22 @@ backend/
   2. 若存在：先用 `VACUUM INTO` 生成 `rss.db.bak-<时间戳>` 备份（失败则退化为文件拷贝），
      再把 `articles` 重命名为 `articles_legacy_guid` → `AutoMigrate` 建新表（`(feed_id, guid)` 复合唯一索引）
      → 按列交集 `INSERT OR IGNORE ... ORDER BY id` 复制数据 → 删除旧表
-  3. `AutoMigrate(&Folder{}, &Feed{}, &Article{})`
+  3. `AutoMigrate(&Folder{}, &Feed{}, &Article{}, &ArticleTombstone{}, &Setting{})`
+
+### 运行时设置（internal/settings）
+
+环境变量只是**默认值**，真正生效的值存在 `settings` 表（`name` / `value` 键值对）里，可在界面「设置」里修改：
+
+| 键 | 说明 | 范围 |
+|---|---|---|
+| `retention_days` | 历史文章保留天数，`0` 表示不自动清理 | 0 - 3650 |
+| `retention_scope` | `read` 只删已读；`all` 超期的都删（收藏始终保留） | read / all |
+| `fetch_concurrency` | 抓取并发数，改动会同步调整 HTTP 连接池 | 1 - 32 |
+| `fetch_interval` | 抓取间隔，改动后立即重排 cron 任务，无需重启 | 任意合法 cron / `@every`，最小 1 分钟 |
+
+- `Store` 在内存里缓存当前值（`RWMutex`），读取无锁竞争；写入时**先严格校验再归一化**，越界直接报错
+- `GET /api/settings` 还会返回 CPU 核心数与内存（Linux 读 `/proc/meminfo`，Windows 调 `GlobalMemoryStatusEx`）、
+  订阅源/文章数量，并按「CPU 核心数 × 4（夹在 4-32）→ 受可用内存（每并发约 128MB）与订阅源数量约束」给出建议并发数
 
 ### 认证与限流
 
@@ -55,9 +71,13 @@ backend/
 - **失败重试**：请求错误 / `5xx` / `429` 会在同一轮抓取内重试，最多 3 次并做指数退避；解析失败不重试
 - **失败计数**：只有整轮抓取结束后才记一次失败（`fail_count`、`last_error`），连续 5 次失败标记 `is_failed`
   并触发替代链接扫描；抓取成功会清零失败状态
-- **并发**：`FetchAll` 用带缓冲信号量控制并发度（`FETCH_CONCURRENCY`，1-10），支持 `context` 超时与提前退出
+- **并发**：`FetchAll` 用带缓冲信号量控制并发度（设置里的 `fetch_concurrency`，1-32），支持 `context` 超时与提前退出；
+  按并发数调整连接池容量（`MaxIdleConns = 并发数 × 2`，至少 20）
 - **入库**：按 `(feed_id, guid)` 查重；GUID 缺失时用 `title + link + published` 的 MD5 兜底；
-  首次同步的文章直接标记为已读，避免一次性刷出大量未读
+  **首次同步**（`feeds.has_synced = false`）的文章直接标记为已读，避免一次性刷出大量未读。
+  用 `has_synced` 而不是「文章数为 0」判断，避免文章被清理干净后又被当成首次同步
+- **不复活老文章**：抓取时先查 `article_tombstones`，命中 `(feed_id, guid)` 的条目直接跳过；
+  发布时间早于保留期（`retention_days`）的条目同样跳过，从源头杜绝「删掉的老文章又回来且变成未读」
 
 ### 订阅自动发现（service/discover.go）
 
@@ -72,16 +92,22 @@ backend/
 
 ### 历史文章清理（service/cleanup.go）
 
-删除条件为 `is_read = true AND is_starred = false AND pub_date < now - N 天`，未读与收藏永不删除。
-清理后尽力执行一次 `VACUUM` 回收磁盘空间。由定时任务按 `CLEANUP_INTERVAL_MINUTES` 执行，
-也可通过 `POST /api/maintenance/cleanup` 手动触发。
+删除条件为 `is_starred = false AND pub_date < now - N 天`，`retention_scope = read` 时额外要求 `is_read = true`
+（未读与收藏永不删除）；`retention_scope = all` 时超期的都删，但收藏仍然保留。
+
+- 分批处理（每批 500 行）：先 `SELECT`，再把 `(feed_id, guid)` 写入 `article_tombstones`（`ON CONFLICT DO NOTHING`），
+  最后按 id 删除；`scope = all` 时同步扣减 `feeds.unread_count`
+- 墓碑会按当前保留期回收（`removed_at < now - N 天`）：此时这些文章早已早于保留期，抓取阶段本来就会跳过
+- 清理后尽力执行一次 `VACUUM` 回收磁盘空间
+- 删除订阅时会一并清掉它名下的墓碑，避免重建同名订阅被旧记录挡住
+- 由定时任务按 `CLEANUP_INTERVAL_MINUTES` 执行，也可通过 `POST /api/maintenance/cleanup` 手动触发
 
 ### 定时任务（timer/cron.go）
 
 | 任务 | 间隔 | 说明 |
 |---|---|---|
-| 抓取 | `FETCH_INTERVAL`（默认 `8h`） | 读取全部订阅后交给 `FetchAll` 并发抓取 |
-| 清理 | `CLEANUP_INTERVAL_MINUTES`（默认 12 小时）+ 启动 30 秒后一次 | `ARTICLE_RETENTION_DAYS = 0` 时不注册 |
+| 抓取 | 设置里的 `fetch_interval`（默认 `8h`） | 读取全部订阅后交给 `FetchAll` 并发抓取；`Scheduler.UpdateFetchInterval` 支持运行时重排 |
+| 清理 | `CLEANUP_INTERVAL_MINUTES`（默认 12 小时）+ 启动 30 秒后一次 | 每次执行时读设置，`retention_days = 0` 直接跳过（无需重启） |
 
 ## 运行流程图
 
@@ -114,10 +140,15 @@ graph TD
 
     C -->|拖拽排序| O1[批量写入 folder_id 与 sort_order]
 
+    C -->|修改设置| S1[校验并写入 settings 表]
+    S1 --> S2[并发数调整连接池 / 间隔重排 cron]
+
     B -->|Cron Job| T1[读取 feeds 表]
     T1 --> T2[并发抓取, 单源失败重试退避]
-    T2 --> T3{文章是否存在?}
+    T2 --> T0{在墓碑里或早于保留期?}
+    T0 -->|是| T5[跳过]
+    T0 -->|否| T3{文章是否存在?}
     T3 -->|否| T4[插入新文章并增加未读计数]
-    T3 -->|是| T5[跳过]
+    T3 -->|是| T5
     T2 --> T6[记录耗时/错误, 连续失败则探测替代链接]
 ```

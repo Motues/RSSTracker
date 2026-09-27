@@ -38,6 +38,8 @@
 | POST | `/api/articles/mark-all-read` | 按当前筛选范围全部标记已读 |
 | GET | `/api/fetch` | 手动触发全部订阅更新（同步返回统计） |
 | POST | `/api/maintenance/cleanup` | 手动清理历史文章 |
+| GET | `/api/settings` | 读取运行时设置、取值范围与服务器检测信息 |
+| PUT | `/api/settings` | 修改保留策略 / 并发数 / 抓取间隔 |
 
 **接口约定**
 
@@ -78,6 +80,7 @@
 | is_failed | BOOLEAN | 默认 false | 连续失败 ≥ 5 次置为 true |
 | last_error | TEXT | | 最近一次失败原因，成功后清空 |
 | suggested_url | TEXT | | 失效后自动探测到的替代链接 |
+| has_synced | BOOLEAN | 默认 false | 是否成功抓取过；用于判断「首次同步」（老库升级时按 `last_fetch`/文章数补齐） |
 
 ### 文章表 `articles`
 
@@ -96,6 +99,23 @@
 > 复合唯一索引 `(feed_id, guid)` 取代了旧版的全局 `guid` 唯一索引，
 > 避免不同订阅源的相同 GUID 互相挤掉；升级时自动迁移并生成数据库备份。
 
+### 删除记录表 `article_tombstones`
+
+被自动/手动清理掉的文章会在这里留一条记录，抓取时命中就直接跳过，
+解决「删掉 30 天前的文章，下次更新又被加回来并变成未读」的问题。
+
+| 字段 | 类型 | 约束 | 描述 |
+| --- | --- | --- | --- |
+| id | INTEGER | 主键 | 自增主键 |
+| feed_id | INTEGER | 索引，与 guid 组成复合唯一索引 | 所属订阅源 |
+| guid | TEXT | 与 feed_id 组成复合唯一索引 | 文章唯一标识 |
+| removed_at | TIMESTAMP | 索引 | 删除时间，超过当前保留期后回收该记录 |
+
+### 设置表 `settings`
+
+`name` / `value` 键值对，保存界面里可改的运行时设置（保留天数与范围、抓取并发数、抓取间隔）。
+没有落库的项回退到环境变量默认值；删除订阅时会一并清掉它的墓碑记录。
+
 ## 前端结构
 
 ```
@@ -112,7 +132,8 @@ frontend/src/
 │   ├── AppToast.vue           # 全局提示与确认弹窗
 │   ├── BaseModal.vue          # 弹窗基础组件
 │   ├── AddFeedModal.vue / EditFeedModal.vue / FolderPromptModal.vue
-│   └── StatusPanel.vue        # 抓取状态与诊断面板
+│   ├── StatusPanel.vue        # 抓取状态与诊断面板
+│   └── SettingsModal.vue      # 运行时设置（保留策略 / 并发 / 抓取间隔 / 服务器检测）
 ├── composables/         # 组合式逻辑
 │   ├── useToast.js            # Toast 队列 + Promise 风格确认框
 │   ├── useTheme.js            # 亮色 / 暗色 / 跟随系统
@@ -131,6 +152,8 @@ frontend/src/
 - 文章卡片本身是 `<a target="_blank" rel="noreferrer noopener">`：中键新标签、悬浮看地址等原生行为可用，
   同时不向目标站点发送 Referer
 - 所有交互反馈走 Toast / 确认弹窗，不再使用原生 `alert()` / `confirm()`
+- 移动端整体高度用 `100dvh`（`style.css` 的 `.app-viewport`，回退 `100vh`），避免手机浏览器地址栏
+  让 `100vh` 超出可视区域、侧边栏抽屉底部被遮挡；侧边栏再加 `env(safe-area-inset-bottom)` 避开 Home 指示条
 
 ## 时序图
 
@@ -174,7 +197,8 @@ sequenceDiagram
 
     rect rgb(255, 245, 235)
     Note over A, D: 定时维护
-    A->>D: 定时并发抓取（重试 + 记录错误/耗时）
-    A->>D: 定时清理「已读且超过 N 天」的文章（未读与收藏保留）
+    A->>D: 定时并发抓取（跳过墓碑与超期条目）
+    A->>D: 定时清理超过 N 天的文章（收藏保留，写入墓碑）
+    U->>A: PUT /api/settings（保留策略 / 并发 / 抓取间隔）
     end
 ```
