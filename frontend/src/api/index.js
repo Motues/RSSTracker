@@ -68,7 +68,12 @@ export const articlesApi = {
 
 export const maintenanceApi = {
   fetchAll: () => api.get('/api/fetch', { timeout: FETCH_TIMEOUT }),
-  cleanup: (days) => api.post('/api/maintenance/cleanup', null, { params: { days } }),
+  cleanup: (days, scope) => api.post('/api/maintenance/cleanup', null, { params: { days, scope } }),
+}
+
+export const settingsApi = {
+  get: () => api.get('/api/settings'),
+  update: (payload) => api.put('/api/settings', payload),
 }
 
 // 导出 OPML 需要带 Token，因此用 fetch 拿 Blob 再触发下载

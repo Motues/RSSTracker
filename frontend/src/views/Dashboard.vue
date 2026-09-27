@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-screen bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
+  <div class="flex app-viewport bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
     <!-- 移动端侧边栏遮罩 -->
     <div v-if="sidebarOpen" class="fixed inset-0 bg-black/50 z-20 md:hidden" @click="sidebarOpen = false"></div>
 
@@ -55,6 +55,7 @@
                  @refresh="refreshAll"
                  @mark-all-read="markAllRead"
                  @open-status="openStatusPanel"
+                 @open-settings="openSettingsPanel"
                  @logout="logout" />
 
       <div ref="containerRef" class="flex-1 overflow-y-auto p-3 md:p-6" @scroll="onScroll">
@@ -118,14 +119,21 @@
                  @apply-suggest="applySuggestion"
                  @edit="openEditFeed"
                  @delete="deleteFeed"
-                 @cleanup="cleanup" />
+                 @cleanup="cleanup"
+                 @open-settings="openSettingsPanel" />
+
+    <SettingsModal :open="showSettingsPanel" :saving="settingsSaving" :cleaning="cleaning"
+                   :data="settingsData"
+                   @close="showSettingsPanel = false"
+                   @save="saveSettings"
+                   @cleanup="cleanup" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { feedsApi, foldersApi, articlesApi, maintenanceApi, downloadOpml, errMsg } from '../api'
+import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, downloadOpml, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
 import { useUiState } from '../composables/useUiState'
 import { useKeyboard } from '../composables/useKeyboard'
@@ -138,6 +146,7 @@ import AddFeedModal from '../components/AddFeedModal.vue'
 import EditFeedModal from '../components/EditFeedModal.vue'
 import FolderPromptModal from '../components/FolderPromptModal.vue'
 import StatusPanel from '../components/StatusPanel.vue'
+import SettingsModal from '../components/SettingsModal.vue'
 
 const GROUPED_LIMIT = 300
 
@@ -160,6 +169,11 @@ const statusLoading = ref(false)
 const showStatusPanel = ref(false)
 const applyingSuggest = ref(false)
 const dismissedSuggestions = ref(new Set())
+
+const settingsData = ref(null)
+const showSettingsPanel = ref(false)
+const settingsSaving = ref(false)
+const cleaning = ref(false)
 
 const selectMode = ref(false)
 const selectedIds = ref([])
@@ -536,7 +550,8 @@ const refreshAll = async () => {
     const res = await maintenanceApi.fetchAll()
     const summary = res.data.data
     if (summary && summary.total) {
-      const message = `${res.data.message}：成功 ${summary.succeeded}，失败 ${summary.failed}，新增 ${summary.new_articles} 篇`
+      let message = `${res.data.message}：成功 ${summary.succeeded}，失败 ${summary.failed}，新增 ${summary.new_articles} 篇`
+      if (summary.skipped_old > 0) message += `（跳过 ${summary.skipped_old} 篇超期或已删除）`
       summary.failed > 0 ? toast.warn(message) : toast.success(message)
     } else {
       toast.info(res.data.message || '暂无订阅源')
@@ -575,22 +590,65 @@ const dismissSuggestion = id => {
   dismissedSuggestions.value.add(id)
 }
 
-const cleanup = async days => {
+// ---------- 设置 ----------
+const loadSettings = async () => {
+  try {
+    const res = await settingsApi.get()
+    if (res.data.code === 200) settingsData.value = res.data.data
+  } catch (e) {
+    if (showSettingsPanel.value) toast.error(errMsg(e, '读取设置失败'))
+  }
+}
+
+const openSettingsPanel = async () => {
+  sidebarOpen.value = false
+  showStatusPanel.value = false
+  showSettingsPanel.value = true
+  await loadSettings()
+}
+
+const saveSettings = async payload => {
+  settingsSaving.value = true
+  try {
+    const res = await settingsApi.update(payload)
+    toast.success(res.data.message || '设置已保存')
+    showSettingsPanel.value = false
+    await loadSettings()
+  } catch (e) {
+    toast.error(errMsg(e, '保存设置失败'))
+  } finally {
+    settingsSaving.value = false
+  }
+}
+
+const cleanup = async ({ days, scope } = {}) => {
+  const retentionDays = days ?? settingsData.value?.settings?.retention_days ?? 0
+  const retentionScope = scope ?? settingsData.value?.settings?.retention_scope ?? 'read'
+
+  if (!retentionDays) {
+    toast.warn('保留天数为 0（不自动清理），请先设置保留天数再清理')
+    return
+  }
+
+  const scopeLabel = retentionScope === 'all' ? '所有超过' : '已读且超过'
   const ok = await toast.confirm({
     title: '清理历史文章',
-    message: `将删除「已读且超过 ${days} 天」的文章（未读与收藏不会被删除），确定继续？`,
+    message: `将删除「${scopeLabel} ${retentionDays} 天」的文章（收藏不会被删除）。删除后再次更新不会把它们加回来，确定继续？`,
     confirmText: '开始清理',
     danger: true,
   })
   if (!ok) return
 
+  cleaning.value = true
   try {
-    const res = await maintenanceApi.cleanup(days)
+    const res = await maintenanceApi.cleanup(retentionDays, retentionScope)
     toast.success(res.data.message || '清理完成')
     await reloadAll()
     await loadStatus()
   } catch (e) {
     toast.error(errMsg(e, '清理失败'))
+  } finally {
+    cleaning.value = false
   }
 }
 
@@ -753,7 +811,8 @@ const logout = async () => {
 
 // ---------- 键盘快捷键 ----------
 const anyModalOpen = () =>
-  showAddModal.value || showEditModal.value || showFolderModal.value || showStatusPanel.value || !!toast.state.confirm
+  showAddModal.value || showEditModal.value || showFolderModal.value ||
+  showStatusPanel.value || showSettingsPanel.value || !!toast.state.confirm
 
 const scrollSelectedIntoView = () => {
   nextTick(() => {
@@ -787,7 +846,8 @@ useKeyboard({
   onRefresh: () => refreshAll(),
   onSearch: () => headerRef.value?.focusSearch(),
   onEscape: () => {
-    if (showStatusPanel.value) showStatusPanel.value = false
+    if (showSettingsPanel.value) showSettingsPanel.value = false
+    else if (showStatusPanel.value) showStatusPanel.value = false
     else if (showAddModal.value) showAddModal.value = false
     else if (showEditModal.value) showEditModal.value = false
     else if (showFolderModal.value) showFolderModal.value = false
@@ -800,5 +860,6 @@ onMounted(async () => {
   await Promise.all([loadFeeds(), loadFolders()])
   await loadArticles()
   loadStatus()
+  loadSettings()
 })
 </script>

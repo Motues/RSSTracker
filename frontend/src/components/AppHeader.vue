@@ -15,6 +15,9 @@
         <button class="hbtn" :title="'主题：' + themeLabel" @click="cycleTheme">
           <i :class="['ph text-xl', themeIcon]"></i>
         </button>
+        <button class="hbtn" title="设置" @click="emit('open-settings')">
+          <i class="ph ph-gear text-xl"></i>
+        </button>
         <button class="hbtn" title="抓取状态与诊断" @click="emit('open-status')">
           <i class="ph ph-activity text-xl"></i>
         </button>
@@ -123,7 +126,7 @@ defineProps({
 const emit = defineEmits([
   'update:keyword', 'set-filter', 'set-sort', 'set-range', 'set-view',
   'toggle-starred', 'toggle-grouped', 'toggle-sidebar',
-  'refresh', 'mark-all-read', 'logout', 'open-status',
+  'refresh', 'mark-all-read', 'logout', 'open-status', 'open-settings',
 ])
 
 const { themeLabel, themeIcon, cycleTheme } = useTheme()
