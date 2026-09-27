@@ -59,7 +59,11 @@ jobs:
         run: |
           cd ./backend
           mkdir -p release/dist
-          cp -r dist/index.html dist/assets release/dist/
+          # 前端产物要整份带走：index.html / assets / favicon.svg（缺图标时浏览器请求 /favicon.svg 会 404）
+          cp -r dist/. release/dist/
+          for item in index.html favicon.svg assets; do
+            test -e "release/dist/$item" || { echo "前端产物缺少 $item，检查 frontend/public 与 vite build 输出"; exit 1; }
+          done
           BINARY="rss-tracker"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             BINARY="${BINARY}.exe"
@@ -76,6 +80,21 @@ jobs:
           else
             tar -czf "../${PKG_NAME}.tar.gz" .
           fi
+
+      - name: Verify package contents
+        run: |
+          cd ./backend
+          PKG_NAME="RSS-Tracker-${{ matrix.goos }}-${{ matrix.goarch }}"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            LIST="$(unzip -l ${PKG_NAME}.zip)"
+          else
+            LIST="$(tar -tzf ${PKG_NAME}.tar.gz)"
+          fi
+          echo "$LIST"
+          # 归档里的路径分隔符随打包工具而定（Linux 的 zip/tar 用 /），这里两种都认
+          echo "$LIST" | grep -Eq 'dist[/\\]index\.html' || { echo "发布包缺少 dist/index.html"; exit 1; }
+          echo "$LIST" | grep -Eq 'dist[/\\]favicon\.svg' || { echo "发布包缺少 dist/favicon.svg"; exit 1; }
+          echo "发布包已包含 index.html 与 favicon.svg"
 
       - uses: actions/upload-artifact@v4
         with:
