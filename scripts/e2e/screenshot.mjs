@@ -89,10 +89,27 @@ await shot('status')
 await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
 await sleep(500)
 
+// 设置面板
+await evaluate(`(() => { const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title')||'') === '设置'); el && el.click(); return true })()`)
+await waitFor(`document.body.textContent.includes('历史文章保留')`, 'settings panel')
+await sleep(1500)
+await shot('settings')
+await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
+await sleep(500)
+
 // 移动端宽度
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
 await sleep(1200)
 await shot('mobile')
+
+// 移动端侧边栏（检查底部内容是否被遮挡）
+await evaluate(`(() => {
+  const btn = Array.from(document.querySelectorAll('header button')).find(b => b.querySelector('.ph-list'));
+  if (btn) btn.click();
+  return true;
+})()`)
+await sleep(900)
+await shot('mobile-sidebar')
 await send('Emulation.clearDeviceMetricsOverride')
 
 ws.close()
