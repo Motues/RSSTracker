@@ -1,12 +1,15 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"path/filepath"
 	"rss-tracker-backend/api/handler"
 	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/config"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/service"
+	"rss-tracker-backend/internal/settings"
 	"rss-tracker-backend/internal/timer"
 	"rss-tracker-backend/utils"
 	"strings"
@@ -24,13 +27,26 @@ func main() {
 
 	database.InitDB(cfg) // 初始化数据库
 
-	timer.InitTimer(database.DB, cfg) // 设置定时任务
+	// 运行时设置：环境变量作为默认值，数据库里保存的优先
+	settingStore := settings.NewStore(database.DB, cfg)
+
+	// 抓取连接池按并发数初始化
+	service.ConfigureConcurrency(settingStore.Get().FetchConcurrency)
+
+	// 定时任务：定期抓取 + 定期清理（抓取间隔可在运行时修改）
+	scheduler := timer.NewScheduler(database.DB, settingStore, cfg.CleanupIntervalMinutes)
+	if err := scheduler.Start(); err != nil {
+		log.Fatalf("Failed to start scheduler: %v", err)
+	}
+	defer scheduler.Stop()
 
 	// 4. 设置路由与处理器
 	h := &handler.Handler{
-		DB:      database.DB,
-		Config:  cfg, // 传递配置以便在 Login 中校验用户名密码
-		Limiter: middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
+		DB:        database.DB,
+		Config:    cfg, // 传递配置以便在 Login 中校验用户名密码
+		Settings:  settingStore,
+		Scheduler: scheduler,
+		Limiter:   middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
 	}
 
 	r := gin.Default()
@@ -80,6 +96,10 @@ func main() {
 			// 抓取与维护
 			auth.GET("/fetch", h.ManualFetch)
 			auth.POST("/maintenance/cleanup", h.ManualCleanup)
+
+			// 运行时设置
+			auth.GET("/settings", h.GetSettings)
+			auth.PUT("/settings", h.UpdateSettings)
 		}
 	}
 

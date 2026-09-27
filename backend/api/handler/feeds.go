@@ -66,7 +66,7 @@ func (h *Handler) AddFeed(c *gin.Context) {
 	}
 
 	// 首次抓取同步执行，让用户立刻看到标题与文章数
-	res := service.FetchAndSync(h.DB, &feed)
+	res := service.FetchAndSync(h.DB, &feed, h.fetchOptions())
 
 	message := "订阅添加成功"
 	if discovered {
@@ -86,6 +86,7 @@ func (h *Handler) AddFeed(c *gin.Context) {
 			"discovered":   discovered,
 			"title":        feed.ResolveDisplayTitle(),
 			"new_articles": res.NewArticles,
+			"skipped_old":  res.Skipped,
 		},
 	})
 }
@@ -162,7 +163,7 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 	// 链接变更后立即重新抓取，避免继续用旧内容
 	if urlChanged {
 		feed.URL = updates["url"].(string)
-		go service.FetchAndSync(h.DB, &feed)
+		go service.FetchAndSync(h.DB, &feed, h.fetchOptions())
 	}
 
 	var fresh database.Feed
@@ -202,10 +203,14 @@ func (h *Handler) DeleteFeed(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Feed deleted successfully"})
 }
 
-// deleteFeeds 删除订阅源及其文章
+// deleteFeeds 删除订阅源及其文章与删除记录
 func (h *Handler) deleteFeeds(ids []uint) error {
 	return h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("feed_id IN ?", ids).Delete(&database.Article{}).Error; err != nil {
+			return err
+		}
+		// 订阅都删了，它名下的删除记录也没有意义；留着反而会在重建同名订阅时挡住老文章
+		if err := tx.Where("feed_id IN ?", ids).Delete(&database.ArticleTombstone{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("id IN ?", ids).Delete(&database.Feed{}).Error
@@ -263,7 +268,7 @@ func (h *Handler) ApplyFeedSuggest(c *gin.Context) {
 		"last_error":    "",
 	})
 
-	go service.FetchAndSync(h.DB, &feed)
+	go service.FetchAndSync(h.DB, &feed, h.fetchOptions())
 
 	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "已替换为新的订阅链接"})
 }
@@ -315,7 +320,7 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 		h.DB.Where("id IN ?", ids).Find(&feeds)
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		summary := service.FetchAll(ctx, h.DB, feeds, h.Config.FetchConcurrency)
+		summary := service.FetchAll(ctx, h.DB, feeds, h.fetchOptions())
 		c.JSON(http.StatusOK, gin.H{
 			"code":    200,
 			"message": "刷新完成",
@@ -478,20 +483,23 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 	var folderCount int64
 	h.DB.Model(&database.Folder{}).Count(&folderCount)
 
+	current := h.currentSettings()
+
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,
 		"data": gin.H{
 			"feeds": statuses,
 			"summary": gin.H{
-				"feeds":          len(feeds),
-				"folders":        folderCount,
-				"articles":       totalArticles,
-				"unread":         totalUnread,
-				"starred":        totalStarred,
-				"failed_feeds":   failedFeeds,
-				"retention_days": h.Config.ArticleRetentionDays,
-				"fetch_interval": h.Config.FetchInterval,
-				"concurrency":    h.Config.FetchConcurrency,
+				"feeds":           len(feeds),
+				"folders":         folderCount,
+				"articles":        totalArticles,
+				"unread":          totalUnread,
+				"starred":         totalStarred,
+				"failed_feeds":    failedFeeds,
+				"retention_days":  current.RetentionDays,
+				"retention_scope": current.RetentionScope,
+				"fetch_interval":  current.FetchInterval,
+				"concurrency":     current.FetchConcurrency,
 			},
 		},
 	})
@@ -512,19 +520,25 @@ func (h *Handler) ManualFetch(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	summary := service.FetchAll(ctx, h.DB, feeds, h.Config.FetchConcurrency)
+	summary := service.FetchAll(ctx, h.DB, feeds, h.fetchOptions())
 	message := "更新完成"
 	if summary.TimedOut {
 		message = "更新超时，部分订阅可能未完成，可稍后刷新查看"
+	}
+	if summary.SkippedOld > 0 {
+		message += "（跳过 " + strconv.Itoa(summary.SkippedOld) + " 篇超期或已删除的文章）"
 	}
 
 	c.JSON(http.StatusOK, gin.H{"code": 200, "message": message, "data": summary})
 }
 
-// ManualCleanup 手动清理历史文章（默认使用配置的保留天数）
+// ManualCleanup 手动清理历史文章（默认使用设置里的保留天数与范围）
 func (h *Handler) ManualCleanup(c *gin.Context) {
-	days := queryInt(c, "days", h.Config.ArticleRetentionDays)
-	deleted, err := service.CleanupOldArticles(h.DB, days)
+	current := h.currentSettings()
+	days := queryInt(c, "days", current.RetentionDays)
+	scope := strings.TrimSpace(c.DefaultQuery("scope", current.RetentionScope))
+
+	deleted, err := service.CleanupOldArticles(h.DB, days, scope)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "清理失败: " + err.Error()})
 		return
@@ -537,6 +551,6 @@ func (h *Handler) ManualCleanup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code":    200,
 		"message": message,
-		"data":    gin.H{"deleted": deleted, "retention_days": days},
+		"data":    gin.H{"deleted": deleted, "retention_days": days, "scope": scope},
 	})
 }

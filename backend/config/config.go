@@ -15,13 +15,14 @@ type Config struct {
 	JWTSecret   string
 	StaticPath  string
 
-	// ArticleRetentionDays 已读文章保留天数，0 表示不自动清理
+	// ArticleRetentionDays 历史文章保留天数，0 表示不自动清理。
+	// 仅作为默认值：界面里改过的值存在 settings 表中并优先生效。
 	ArticleRetentionDays int
 	// CleanupIntervalMinutes 清理任务执行间隔（分钟）
 	CleanupIntervalMinutes int
-	// FetchInterval 定时抓取间隔，例如 8h / 30m
+	// FetchInterval 定时抓取间隔，例如 8h / 30m（同上，可被设置覆盖）
 	FetchInterval string
-	// FetchConcurrency 并发抓取的订阅源数量
+	// FetchConcurrency 并发抓取的订阅源数量（1-32，可被设置覆盖）
 	FetchConcurrency int
 
 	// LoginMaxAttempts 同一 IP 连续登录失败次数上限

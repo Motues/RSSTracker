@@ -6,6 +6,8 @@ import (
 	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/config"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/service"
+	"rss-tracker-backend/internal/settings"
 	"rss-tracker-backend/utils"
 	"strconv"
 	"strings"
@@ -14,10 +16,41 @@ import (
 	"gorm.io/gorm"
 )
 
+// IntervalScheduler 能在运行时重排抓取间隔的调度器
+type IntervalScheduler interface {
+	UpdateFetchInterval(interval string) error
+}
+
 type Handler struct {
 	DB      *gorm.DB
 	Config  *config.Config
 	Limiter *middleware.LoginLimiter
+	// Settings 运行时设置（保留天数 / 保留范围 / 并发数 / 抓取间隔）
+	Settings *settings.Store
+	// Scheduler 修改抓取间隔后立即重排定时任务，可为 nil
+	Scheduler IntervalScheduler
+}
+
+// currentSettings 读取当前设置；Setting 未初始化时回退到环境变量配置
+func (h *Handler) currentSettings() settings.Settings {
+	if h.Settings != nil {
+		return h.Settings.Get()
+	}
+	return settings.Normalize(settings.Settings{
+		RetentionDays:    h.Config.ArticleRetentionDays,
+		RetentionScope:   settings.ScopeRead,
+		FetchConcurrency: h.Config.FetchConcurrency,
+		FetchInterval:    h.Config.FetchInterval,
+	})
+}
+
+// fetchOptions 组装一次抓取使用的运行时参数
+func (h *Handler) fetchOptions() service.FetchOptions {
+	current := h.currentSettings()
+	return service.FetchOptions{
+		Concurrency:   current.FetchConcurrency,
+		RetentionDays: current.RetentionDays,
+	}
 }
 
 func (h *Handler) Login(c *gin.Context) {

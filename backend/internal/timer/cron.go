@@ -4,76 +4,134 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"rss-tracker-backend/config"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
-	"strings"
+	"rss-tracker-backend/internal/settings"
+	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
 )
 
-// InitTimer 注册定时任务：定期抓取 + 定期清理历史文章
-func InitTimer(db *gorm.DB, cfg *config.Config) {
-	c := cron.New()
+// Scheduler 定时任务：定期抓取 + 定期清理历史文章。
+// 抓取间隔支持运行时修改（改完立即重排，无需重启）。
+type Scheduler struct {
+	db              *gorm.DB
+	store           *settings.Store
+	cron            *cron.Cron
+	cleanupInterval time.Duration
 
-	// 1. 定期抓取（间隔由 FETCH_INTERVAL 配置，默认 8h）
-	fetchSpec := scheduleSpec(cfg.FetchInterval, "8h")
-	_, err := c.AddFunc(fetchSpec, func() {
-		log.Println("[Cron] 开始定时抓取订阅源...")
-		var feeds []database.Feed
-		if err := db.Find(&feeds).Error; err != nil {
-			log.Printf("[Cron] 读取订阅源失败: %v", err)
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-
-		summary := service.FetchAll(ctx, db, feeds, cfg.FetchConcurrency)
-		log.Printf("[Cron] 抓取完成：成功 %d / 失败 %d，新增 %d 篇文章", summary.Succeeded, summary.Failed, summary.NewArticles)
-	})
-	if err != nil {
-		log.Fatalf("Failed to start cron: %v", err)
-	}
-
-	// 2. 定期清理历史文章（默认 30 天前且已读的）
-	if cfg.ArticleRetentionDays > 0 {
-		cleanupSpec := fmt.Sprintf("@every %dm", cfg.CleanupIntervalMinutes)
-		if cfg.CleanupIntervalMinutes <= 0 {
-			cleanupSpec = "@every 12h"
-		}
-		_, err := c.AddFunc(cleanupSpec, func() {
-			if _, err := service.CleanupOldArticles(db, cfg.ArticleRetentionDays); err != nil {
-				log.Printf("[Cron] 清理历史文章失败: %v", err)
-			}
-		})
-		if err != nil {
-			log.Printf("Warning: 清理任务注册失败: %v", err)
-		}
-
-		// 启动时先清理一次，避免长期未重启导致数据堆积
-		go func() {
-			time.Sleep(30 * time.Second)
-			if _, err := service.CleanupOldArticles(db, cfg.ArticleRetentionDays); err != nil {
-				log.Printf("[Cleanup] 启动清理失败: %v", err)
-			}
-		}()
-	}
-
-	c.Start()
-	log.Printf("[Cron] 定时任务已启动（抓取间隔 %s，保留 %d 天）", fetchSpec, cfg.ArticleRetentionDays)
+	mu           sync.Mutex
+	fetchEntryID cron.EntryID
+	started      bool
 }
 
-// scheduleSpec 把配置值转换成 cron 表达式，支持 "8h" 与 "@every 8h" 两种写法
-func scheduleSpec(value, fallback string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		value = fallback
+// NewScheduler 创建调度器（cleanupIntervalMinutes <= 0 时清理任务按 12 小时执行）
+func NewScheduler(db *gorm.DB, store *settings.Store, cleanupIntervalMinutes int) *Scheduler {
+	if cleanupIntervalMinutes <= 0 {
+		cleanupIntervalMinutes = 720
 	}
-	if strings.HasPrefix(value, "@") || strings.Count(value, " ") >= 4 {
-		return value
+	return &Scheduler{
+		db:              db,
+		store:           store,
+		cron:            cron.New(),
+		cleanupInterval: time.Duration(cleanupIntervalMinutes) * time.Minute,
 	}
-	return "@every " + value
+}
+
+// Start 注册并启动定时任务
+func (s *Scheduler) Start() error {
+	current := s.store.Get()
+
+	entryID, err := s.cron.AddFunc(current.FetchInterval, s.runFetch)
+	if err != nil {
+		return fmt.Errorf("注册抓取任务失败: %w", err)
+	}
+	s.fetchEntryID = entryID
+
+	// 清理任务固定间隔轮询，实际保留策略每次执行时从设置里读，
+	// 这样把保留天数改成 0（关闭）之后不用重启也能停掉清理
+	if _, err := s.cron.AddFunc(fmt.Sprintf("@every %s", s.cleanupInterval), s.runCleanup); err != nil {
+		log.Printf("Warning: 清理任务注册失败: %v", err)
+	}
+
+	s.cron.Start()
+	s.started = true
+	log.Printf("[Cron] 定时任务已启动（抓取间隔 %s，清理间隔 %s，保留 %d 天，范围 %s，并发 %d）",
+		current.FetchInterval, s.cleanupInterval, current.RetentionDays, current.RetentionScope, current.FetchConcurrency)
+
+	// 启动时先清理一次，避免长期未重启导致数据堆积
+	go func() {
+		time.Sleep(30 * time.Second)
+		s.runCleanup()
+	}()
+
+	return nil
+}
+
+// UpdateFetchInterval 重排抓取任务，返回归一化后的表达式
+func (s *Scheduler) UpdateFetchInterval(interval string) error {
+	spec, err := settings.NormalizeInterval(interval)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.started {
+		return nil
+	}
+
+	if s.fetchEntryID != 0 {
+		s.cron.Remove(s.fetchEntryID)
+	}
+	entryID, err := s.cron.AddFunc(spec, s.runFetch)
+	if err != nil {
+		return fmt.Errorf("重排抓取任务失败: %w", err)
+	}
+	s.fetchEntryID = entryID
+	log.Printf("[Cron] 抓取间隔已更新为 %s", spec)
+	return nil
+}
+
+// Stop 停止调度器
+func (s *Scheduler) Stop() {
+	if s.cron != nil {
+		s.cron.Stop()
+	}
+}
+
+// runFetch 执行一轮抓取，参数每次执行时从设置里读
+func (s *Scheduler) runFetch() {
+	current := s.store.Get()
+
+	log.Printf("[Cron] 开始定时抓取订阅源（并发 %d）...", current.FetchConcurrency)
+	var feeds []database.Feed
+	if err := s.db.Find(&feeds).Error; err != nil {
+		log.Printf("[Cron] 读取订阅源失败: %v", err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	summary := service.FetchAll(ctx, s.db, feeds, service.FetchOptions{
+		Concurrency:   current.FetchConcurrency,
+		RetentionDays: current.RetentionDays,
+	})
+	log.Printf("[Cron] 抓取完成：成功 %d / 失败 %d，新增 %d 篇，跳过超期 %d 篇",
+		summary.Succeeded, summary.Failed, summary.NewArticles, summary.SkippedOld)
+}
+
+// runCleanup 执行一轮历史文章清理
+func (s *Scheduler) runCleanup() {
+	current := s.store.Get()
+	if current.RetentionDays <= 0 {
+		return
+	}
+	if _, err := service.CleanupOldArticles(s.db, current.RetentionDays, current.RetentionScope); err != nil {
+		log.Printf("[Cron] 清理历史文章失败: %v", err)
+	}
 }
