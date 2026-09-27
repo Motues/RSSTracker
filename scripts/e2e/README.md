@@ -5,10 +5,10 @@ RSSTracker 的端到端回归套件。全部脚本运行在 **Windows + PowerShe
 
 | 脚本 | 覆盖内容 | 断言数 |
 | --- | --- | --- |
-| `api-test.ps1` | 后端接口：自动发现、搜索/排序/时间范围、收藏、分组 CRUD 与筛选、批量操作、OPML 嵌套导入导出、历史清理、状态面板、登录限流、鉴权 | 96 |
-| `cdp-test.mjs` | 界面：真实登录、列表渲染、搜索、排序、时间范围、收藏、三种视图、分组视图、暗色模式、快捷键、状态面板、多选批量、刷新、JS 运行时错误 | 38 |
+| `api-test.ps1` | 后端接口：自动发现、搜索/排序/时间范围、收藏、分组 CRUD 与筛选、批量操作、OPML 嵌套导入导出、历史清理、墓碑防复活、运行时设置、状态面板、登录限流、鉴权 | 127 |
+| `cdp-test.mjs` | 界面：真实登录、列表渲染、搜索、排序、时间范围、收藏、三种视图、分组视图、暗色模式、快捷键、状态面板、设置面板、多选批量、刷新、移动端侧边栏布局、JS 运行时错误 | 46 |
 | `migration-test.ps1` | 旧库结构迁移：备份生成、数据与已读状态保留、迁移后同 GUID 跨源可入库 | 10 |
-| `screenshot.mjs` | 亮色 / 暗色 / 状态面板 / 移动端四张截图，供人工核对 | - |
+| `screenshot.mjs` | 亮色 / 暗色 / 状态面板 / 移动端 / 移动端侧边栏五张截图，供人工核对 | - |
 | `feedserver.js` | 本地假 RSS 服务（含"有无 feed 声明"的页面，用于验证自动发现） | - |
 
 ## 前置条件
@@ -75,6 +75,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Data\Desktop\Github\Motue
 - **限流断言要求 `LOGIN_MAX_ATTEMPTS=5`**：如果为了反复登录把这个值调大（例如 50），`api-test.ps1` 的最后两项会失败。
 - **界面套件会重建数据**：它的 `prep` 阶段会清空该库里的全部订阅与分组，再新建两个订阅、两个分组。
 - **静态目录**：前端每次重新构建后，都要把 `backend\dist\*` 重新复制到 `$e2e\dist`，否则界面套件跑的是旧前端。
-- **迁移套件**：需要先造一个带「旧版全局 `guid` 唯一索引」的 SQLite 库（用 GORM 定义 `legacyArticle{GUID string \`gorm:"uniqueIndex"\`}`
-  并 `AutoMigrate` 到 `feeds` / `articles` 表即可）。库被迁移过一次后，再启动就不会触发迁移，需重新造库。
+- **假 RSS 源的「Ancient article gamma」**：它发布于 2020 年，默认保留 30 天下会被抓取阶段直接跳过，
+  用来验证「超期条目不入库」；相关断言按这个前提写（`new_articles = 2`、最多 5 篇文章等）。
+- **设置是库级持久化的**：`api-test.ps1` 会把设置改成 90 天 / 并发 8 / 4h 再改回默认，
+  界面套件依赖默认值（30 天），所以两个套件之间不要手动改设置。
+- **`api-test.ps1` 只能写 ASCII**：PowerShell 5.1 按 ANSI 读脚本，中文注释可能吞掉下一行代码。
+- **迁移套件**：需要先造一个带「旧版全局 `guid` 唯一索引」的 SQLite 库。最省事的做法是在 `backend/` 下临时建一个
+  `tmp-legacy-seed/main.go`（`go run ./tmp-legacy-seed <db-path>`，跑完删掉），里面用 GORM 定义旧模型并 `AutoMigrate`：
+
+  ```go
+  type LegacyFeed struct {
+      ID uint `gorm:"primaryKey"`; URL string `gorm:"unique;not null"`
+      Title string; Description string; LastFetch time.Time
+      UnreadCount int `gorm:"default:0"`; FailCount int; IsFailed bool; LastError string
+  }
+  type LegacyArticle struct {
+      ID uint `gorm:"primaryKey"`; FeedID uint `gorm:"index"`; GUID string `gorm:"uniqueIndex"`
+      Title, Link string; PubDate time.Time; Description string; IsRead, IsStarred bool
+  }
+  func (LegacyFeed) TableName() string    { return "feeds" }
+  func (LegacyArticle) TableName() string { return "articles" }
+  ```
+
+  注意两点：**别名方法必须把表名指回 `feeds` / `articles`**（否则 GORM 会写成 `legacy_articles`，迁移根本不触发）；
+  给 `FeedID` 带上 `index` 更接近真实旧库，也能顺带验证「旧表残留索引不会让重建表失败」。
+  库被迁移过一次后，再启动就不会触发迁移，需重新造库。
 - **端口占用**：脚本依赖固定端口，跑之前确认 14080 / 18081 / 9222 没有被占用。

@@ -32,13 +32,20 @@ Check 'legacy read state preserved' ($readState.is_read -eq $true) "is_read=$($r
 
 $add = Call -Method POST -Path '/api/feeds' -Token $token -Body @{ url = 'http://127.0.0.1:18081/feed.xml?x=2' }
 Check 'new feed accepted after migration' ($add.status -eq 200) "status=$($add.status) raw=$($add.raw)"
-Check 'duplicate GUIDs across feeds now allowed (3 inserted)' ($add.json.data.new_articles -eq 3) "new=$($add.json.data.new_articles) raw=$($add.raw)"
+Check 'duplicate GUIDs across feeds now allowed (2 inserted)' ($add.json.data.new_articles -eq 2) "new=$($add.json.data.new_articles) raw=$($add.raw)"
+Check 'item older than retention skipped' ($add.json.data.skipped_old -eq 1) "skipped=$($add.json.data.skipped_old) raw=$($add.raw)"
 
 $articles = Call -Method GET -Path '/api/articles?read_status=all&size=50' -Token $token
-Check 'total articles is 5 after insert' ($articles.json.data.total_articles -eq 5) "total=$($articles.json.data.total_articles)"
+Check 'total articles is 4 after insert' ($articles.json.data.total_articles -eq 4) "total=$($articles.json.data.total_articles)"
 
-$search = Call -Method GET -Path '/api/articles?read_status=all&q=walrus' -Token $token
+$search = Call -Method GET -Path '/api/articles?read_status=all&q=zebra' -Token $token
 Check 'search works on migrated db' ($search.json.data.total_articles -eq 1) "total=$($search.json.data.total_articles)"
+
+$ancient = Call -Method GET -Path '/api/articles?read_status=all&q=walrus' -Token $token
+Check 'ancient item never imported after migration' ($ancient.json.data.total_articles -eq 0) "total=$($ancient.json.data.total_articles)"
+
+$settings = Call -Method GET -Path '/api/settings' -Token $token
+Check 'settings readable on migrated db' ($settings.status -eq 200 -and $settings.json.data.settings.retention_days -eq 30) "status=$($settings.status) raw=$($settings.raw)"
 
 Write-Host ""
 Write-Host ("RESULT: pass=" + $script:pass + " fail=" + $script:fail)

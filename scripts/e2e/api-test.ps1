@@ -107,7 +107,8 @@ Write-Host "=== 2. add feed via homepage (auto discovery) ==="
 $add = Call -Method POST -Path '/api/feeds' -Token $token -Body @{ url = 'http://127.0.0.1:18081/' }
 Check 'add from homepage returns 200' ($add.status -eq 200) "status=$($add.status) raw=$($add.raw)"
 Check 'discovery found /feed.xml' ($add.json.data.discovered -eq $true -and $add.json.data.url -eq 'http://127.0.0.1:18081/feed.xml') "data=$($add.json.raw)"
-Check 'first sync inserted 3 articles' ($add.json.data.new_articles -eq 3) "new=$($add.json.data.new_articles)"
+Check 'first sync inserted 2 articles' ($add.json.data.new_articles -eq 2) "new=$($add.json.data.new_articles)"
+Check 'first sync skipped the 2020 item (retention 30d)' ($add.json.data.skipped_old -eq 1) "skipped=$($add.json.data.skipped_old)"
 Check 'feed title parsed' ([string]$add.json.data.title -ne '') "title=$($add.json.data.title)"
 $feed1 = $add.json.data.id
 
@@ -118,16 +119,16 @@ Check 'display_title filled' ([string]$f1.display_title -ne '') "display=$($f1.d
 
 Write-Host "=== 3. articles: filters / search / sort / range / pagination ==="
 $all = Call -Method GET -Path '/api/articles?read_status=all&size=10' -Token $token
-Check 'list returns 3 articles' ($all.json.data.total_articles -eq 3) "total=$($all.json.data.total_articles)"
-Check 'total_pages is 1 when 3/10' ($all.json.data.total_pages -eq 1) "pages=$($all.json.data.total_pages)"
+Check 'list returns 2 articles' ($all.json.data.total_articles -eq 2) "total=$($all.json.data.total_articles)"
+Check 'total_pages is 1 when 2/10' ($all.json.data.total_pages -eq 1) "pages=$($all.json.data.total_pages)"
 Check 'page_size echoed' ($all.json.data.page_size -eq 10) "size=$($all.json.data.page_size)"
 Check 'articles carry feed_title' ([string]$all.json.data.articles[0].feed_title -ne '') "feed_title=$($all.json.data.articles[0].feed_title)"
 
-$exact = Call -Method GET -Path '/api/articles?read_status=all&size=3' -Token $token
-Check 'total_pages no off-by-one when 3/3' ($exact.json.data.total_pages -eq 1) "pages=$($exact.json.data.total_pages)"
+$exact = Call -Method GET -Path '/api/articles?read_status=all&size=2' -Token $token
+Check 'total_pages no off-by-one when 2/2' ($exact.json.data.total_pages -eq 1) "pages=$($exact.json.data.total_pages)"
 
-$size2 = Call -Method GET -Path '/api/articles?read_status=all&size=2' -Token $token
-Check 'total_pages is 2 when 3/2' ($size2.json.data.total_pages -eq 2) "pages=$($size2.json.data.total_pages)"
+$size2 = Call -Method GET -Path '/api/articles?read_status=all&size=1' -Token $token
+Check 'total_pages is 2 when 2/1' ($size2.json.data.total_pages -eq 2) "pages=$($size2.json.data.total_pages)"
 
 $search = Call -Method GET -Path '/api/articles?read_status=all&q=zebra' -Token $token
 Check 'search by description token finds 1' ($search.json.data.total_articles -eq 1) "total=$($search.json.data.total_articles)"
@@ -139,7 +140,7 @@ $searchUnread = Call -Method GET -Path '/api/articles?read_status=unread&q=zebra
 Check 'search respects unread filter (0, all read)' ($searchUnread.json.data.total_articles -eq 0) "total=$($searchUnread.json.data.total_articles)"
 
 $asc = Call -Method GET -Path '/api/articles?read_status=all&sort=asc' -Token $token
-Check 'sort=asc puts oldest first' ($asc.json.data.articles[0].title -eq 'Ancient article gamma') "first=$($asc.json.data.articles[0].title)"
+Check 'sort=asc puts oldest first' ($asc.json.data.articles[0].title -eq 'Yesterday article beta') "first=$($asc.json.data.articles[0].title)"
 $desc = Call -Method GET -Path '/api/articles?read_status=all&sort=desc' -Token $token
 Check 'sort=desc puts newest first' ($desc.json.data.articles[0].title -eq 'Latest article alpha') "first=$($desc.json.data.articles[0].title)"
 
@@ -150,7 +151,7 @@ Check 'range=7d returns 2 items' ($d7.json.data.total_articles -eq 2) "total=$($
 $d3 = Call -Method GET -Path '/api/articles?read_status=all&range=3d' -Token $token
 Check 'range=3d returns 2 items' ($d3.json.data.total_articles -eq 2) "total=$($d3.json.data.total_articles)"
 $allRange = Call -Method GET -Path '/api/articles?read_status=all&range=all' -Token $token
-Check 'range=all returns 3 items' ($allRange.json.data.total_articles -eq 3) "total=$($allRange.json.data.total_articles)"
+Check 'range=all returns 2 items' ($allRange.json.data.total_articles -eq 2) "total=$($allRange.json.data.total_articles)"
 
 $sampleId = @($desc.json.data.articles)[0].id
 $sampleReadId = @($desc.json.data.articles)[1].id
@@ -161,7 +162,7 @@ Check 'star returns 200' ($star.status -eq 200) "status=$($star.status) raw=$($s
 $starred = Call -Method GET -Path '/api/articles?read_status=all&starred=true' -Token $token
 Check 'starred=true returns 1' ($starred.json.data.total_articles -eq 1) "total=$($starred.json.data.total_articles)"
 $unstarred = Call -Method GET -Path '/api/articles?read_status=all&starred=false' -Token $token
-Check 'starred=false returns 2' ($unstarred.json.data.total_articles -eq 2) "total=$($unstarred.json.data.total_articles)"
+Check 'starred=false returns 1' ($unstarred.json.data.total_articles -eq 1) "total=$($unstarred.json.data.total_articles)"
 $unstar = Call -Method PATCH -Path ("/api/articles/" + $sampleId + "/unstar") -Token $token
 Check 'unstar returns 200' ($unstar.status -eq 200) "status=$($unstar.status)"
 $starred2 = Call -Method GET -Path '/api/articles?read_status=all&starred=true' -Token $token
@@ -195,7 +196,7 @@ $f1 = @($feeds.json.data) | Where-Object { $_.id -eq $feed1 }
 Check 'feed now in folder Tech' ($f1.folder_id -eq $folderId) "folder_id=$($f1.folder_id)"
 
 $folderArticles = Call -Method GET -Path ("/api/articles?read_status=all&folder_id=" + $folderId) -Token $token
-Check 'folder filter returns 3 articles' ($folderArticles.json.data.total_articles -eq 3) "total=$($folderArticles.json.data.total_articles)"
+Check 'folder filter returns 2 articles' ($folderArticles.json.data.total_articles -eq 2) "total=$($folderArticles.json.data.total_articles)"
 $folderEmpty = Call -Method GET -Path ("/api/articles?read_status=all&folder_id=" + $folderId2) -Token $token
 Check 'empty folder returns 0' ($folderEmpty.json.data.total_articles -eq 0) "total=$($folderEmpty.json.data.total_articles)"
 $noneFolder = Call -Method GET -Path '/api/articles?read_status=all&folder_id=none' -Token $token
@@ -228,7 +229,7 @@ $addBadUrl = Call -Method POST -Path '/api/feeds' -Token $token -Body @{ url = '
 Check 'invalid url rejected' ($addBadUrl.status -eq 400) "status=$($addBadUrl.status) raw=$($addBadUrl.raw)"
 
 $add3 = Call -Method POST -Path '/api/feeds' -Token $token -Body @{ url = 'http://127.0.0.1:18081/feed.xml?x=2' }
-Check 'same GUIDs from another feed are stored (composite index fix)' ($add3.status -eq 200 -and $add3.json.data.new_articles -eq 3) "status=$($add3.status) new=$($add3.json.data.new_articles) raw=$($add3.raw)"
+Check 'same GUIDs from another feed are stored (composite index fix)' ($add3.status -eq 200 -and $add3.json.data.new_articles -eq 2) "status=$($add3.status) new=$($add3.json.data.new_articles) raw=$($add3.raw)"
 $feed3 = $add3.json.data.id
 
 Write-Host "=== 7. rename / custom title / edit url ==="
@@ -257,10 +258,11 @@ Check 'status summary counts feeds' ($status.json.data.summary.feeds -eq 3) "fee
 $sumCounts = 0
 foreach ($s in @($status.json.data.feeds)) { $sumCounts += [int]$s.article_count }
 Check 'status summary articles equals per-feed sum' ($status.json.data.summary.articles -eq $sumCounts) "summary=$($status.json.data.summary.articles) sum=$sumCounts"
-Check 'status summary reports at least 7 articles' ($status.json.data.summary.articles -ge 7) "articles=$($status.json.data.summary.articles)"
+Check 'status summary reports at least 5 articles' ($status.json.data.summary.articles -ge 5) "articles=$($status.json.data.summary.articles)"
 Check 'status summary exposes retention' ($status.json.data.summary.retention_days -eq 30) "days=$($status.json.data.summary.retention_days)"
+Check 'status summary exposes scope' ($status.json.data.summary.retention_scope -eq 'read') "scope=$($status.json.data.summary.retention_scope)"
 $st1 = @($status.json.data.feeds) | Where-Object { $_.id -eq $feed1 }
-Check 'status per feed has article_count' ($st1.article_count -eq 3) "count=$($st1.article_count)"
+Check 'status per feed has article_count' ($st1.article_count -eq 2) "count=$($st1.article_count)"
 Check 'status per feed has last_fetch' ([string]$st1.last_fetch -ne '') "last_fetch=$($st1.last_fetch)"
 
 Write-Host "=== 9. manual fetch ==="
@@ -273,15 +275,71 @@ Write-Host "=== 10. cleanup of old read articles ==="
 $beforeCleanup = Call -Method GET -Path '/api/articles?read_status=all&size=100' -Token $token
 $cleanup = Call -Method POST -Path '/api/maintenance/cleanup?days=1' -Token $token
 Check 'cleanup returns 200' ($cleanup.status -eq 200) "status=$($cleanup.status) raw=$($cleanup.raw)"
-Check 'cleanup deleted 4 old read articles' ($cleanup.json.data.deleted -eq 4) "deleted=$($cleanup.json.data.deleted)"
+Check 'cleanup deleted 2 old read articles' ($cleanup.json.data.deleted -eq 2) "deleted=$($cleanup.json.data.deleted)"
+Check 'cleanup reports scope' ($cleanup.json.data.scope -eq 'read') "scope=$($cleanup.json.data.scope)"
 $afterCleanup = Call -Method GET -Path '/api/articles?read_status=all&size=100' -Token $token
-Check 'article count dropped by 4' ($afterCleanup.json.data.total_articles -eq ($beforeCleanup.json.data.total_articles - 4)) "before=$($beforeCleanup.json.data.total_articles) after=$($afterCleanup.json.data.total_articles)"
-$kept = @($afterCleanup.json.data.articles) | Where-Object { $_.feed_id -eq $feed1 -and $_.title -eq 'Ancient article gamma' }
-Check 'old article removed from feed 1' ($kept -eq $null) "still present"
+Check 'article count dropped by deleted amount' ($afterCleanup.json.data.total_articles -eq ($beforeCleanup.json.data.total_articles - $cleanup.json.data.deleted)) "before=$($beforeCleanup.json.data.total_articles) after=$($afterCleanup.json.data.total_articles)"
+$ancient = @($afterCleanup.json.data.articles) | Where-Object { $_.title -eq 'Ancient article gamma' }
+Check 'ancient article was never imported' ($ancient -eq $null) "ancient article present"
 $keptOld = @($afterCleanup.json.data.articles) | Where-Object { $_.feed_id -eq $feed1 -and $_.title -eq 'Yesterday article beta' }
 Check 'yesterday article removed from feed 1' ($keptOld -eq $null) "still present"
 $keptNew = @($afterCleanup.json.data.articles) | Where-Object { $_.feed_id -eq $feed1 -and $_.title -eq 'Latest article alpha' }
 Check 'recent article kept in feed 1' ($keptNew -ne $null) "recent article was deleted"
+
+Write-Host "=== 10b. removed articles must not come back on the next fetch ==="
+$refetch = Call -Method GET -Path '/api/fetch' -Token $token
+Check 'refetch returns 200' ($refetch.status -eq 200) "status=$($refetch.status) raw=$($refetch.raw)"
+Check 'refetch adds no new articles' ($refetch.json.data.new_articles -eq 0) "new=$($refetch.json.data.new_articles)"
+Check 'refetch counts skipped removed items' ($refetch.json.data.skipped_old -ge 2) "skipped=$($refetch.json.data.skipped_old)"
+$afterRefetch = Call -Method GET -Path '/api/articles?read_status=all&size=100' -Token $token
+Check 'removed article stays removed after refetch' ($afterRefetch.json.data.total_articles -eq $afterCleanup.json.data.total_articles) "before=$($afterCleanup.json.data.total_articles) after=$($afterRefetch.json.data.total_articles)"
+$ghost = @($afterRefetch.json.data.articles) | Where-Object { $_.feed_id -eq $feed1 -and $_.title -eq 'Yesterday article beta' }
+Check 'removed article did not reappear as unread' ($ghost -eq $null) "still present"
+
+Write-Host "=== 10c. runtime settings api ==="
+$settings = Call -Method GET -Path '/api/settings' -Token $token
+Check 'settings returns 200' ($settings.status -eq 200) "status=$($settings.status) raw=$($settings.raw)"
+Check 'settings default retention is 30' ($settings.json.data.settings.retention_days -eq 30) "days=$($settings.json.data.settings.retention_days)"
+Check 'settings default scope is read' ($settings.json.data.settings.retention_scope -eq 'read') "scope=$($settings.json.data.settings.retention_scope)"
+Check 'settings exposes max concurrency 32' ($settings.json.data.limits.max_concurrency -eq 32) "max=$($settings.json.data.limits.max_concurrency)"
+Check 'settings exposes cpu cores' ($settings.json.data.server.cpu_cores -ge 1) "cores=$($settings.json.data.server.cpu_cores)"
+Check 'settings recommends a concurrency' ($settings.json.data.recommended_concurrency -ge 1 -and $settings.json.data.recommended_concurrency -le 32) "recommended=$($settings.json.data.recommended_concurrency)"
+Check 'settings recommends within feed count' ($settings.json.data.recommended_concurrency -le $settings.json.data.server.feeds) "recommended=$($settings.json.data.recommended_concurrency) feeds=$($settings.json.data.server.feeds)"
+
+$badConcurrency = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ fetch_concurrency = 99 }
+Check 'concurrency above cap rejected' ($badConcurrency.status -eq 400) "status=$($badConcurrency.status) raw=$($badConcurrency.raw)"
+$badInterval = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ fetch_interval = 'not-a-schedule' }
+Check 'bad interval rejected' ($badInterval.status -eq 400) "status=$($badInterval.status) raw=$($badInterval.raw)"
+$badDays = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ retention_days = -5 }
+Check 'negative retention rejected' ($badDays.status -eq 400) "status=$($badDays.status) raw=$($badDays.raw)"
+
+$savedSettings = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ retention_days = 90; fetch_concurrency = 8; fetch_interval = '4h' }
+Check 'settings save returns 200' ($savedSettings.status -eq 200) "status=$($savedSettings.status) raw=$($savedSettings.raw)"
+Check 'settings persisted retention 90' ($savedSettings.json.data.settings.retention_days -eq 90) "days=$($savedSettings.json.data.settings.retention_days)"
+Check 'settings persisted concurrency 8' ($savedSettings.json.data.settings.fetch_concurrency -eq 8) "conc=$($savedSettings.json.data.settings.fetch_concurrency)"
+Check 'settings normalized interval to @every 4h' ($savedSettings.json.data.settings.fetch_interval -eq '@every 4h') "interval=$($savedSettings.json.data.settings.fetch_interval)"
+Check 'interval change rescheduled the cron job' ($savedSettings.json.data.rescheduled -eq $true) "rescheduled=$($savedSettings.json.data.rescheduled)"
+
+$statusAfterSave = Call -Method GET -Path '/api/feeds/status' -Token $token
+Check 'status panel reflects new retention' ($statusAfterSave.json.data.summary.retention_days -eq 90) "days=$($statusAfterSave.json.data.summary.retention_days)"
+Check 'status panel reflects new concurrency' ($statusAfterSave.json.data.summary.concurrency -eq 8) "conc=$($statusAfterSave.json.data.summary.concurrency)"
+
+$reloaded = Call -Method GET -Path '/api/settings' -Token $token
+Check 'settings survive a reload' ($reloaded.json.data.settings.retention_days -eq 90 -and $reloaded.json.data.settings.fetch_concurrency -eq 8) "raw=$($reloaded.raw)"
+
+Write-Host "=== 10d. retention scope all removes old unread too ==="
+$scopeSaved = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ retention_scope = 'all'; retention_days = 1 }
+Check 'scope=all saved' ($scopeSaved.json.data.settings.retention_scope -eq 'all') "scope=$($scopeSaved.json.data.settings.retention_scope)"
+$cleanupAll = Call -Method POST -Path '/api/maintenance/cleanup' -Token $token
+Check 'cleanup without days uses saved settings' ($cleanupAll.json.data.retention_days -eq 1 -and $cleanupAll.json.data.scope -eq 'all') "data=$($cleanupAll.raw)"
+Check 'scope=all removed the old unread article' ($cleanupAll.json.data.deleted -eq 1) "deleted=$($cleanupAll.json.data.deleted)"
+$feedsAfterScope = Call -Method GET -Path '/api/feeds' -Token $token
+$f2 = @($feedsAfterScope.json.data) | Where-Object { $_.id -eq $feed2 }
+Check 'unread_count corrected after scope=all cleanup' ($f2.unread_count -eq 1) "unread=$($f2.unread_count)"
+
+# Restore defaults so the UI suite (same temp DB) is unaffected
+$restored = Call -Method PUT -Path '/api/settings' -Token $token -Body @{ retention_days = 30; retention_scope = 'read'; fetch_concurrency = 4; fetch_interval = '8h' }
+Check 'settings restored to defaults' ($restored.status -eq 200 -and $restored.json.data.settings.retention_days -eq 30) "raw=$($restored.raw)"
 
 Write-Host "=== 11. batch mark read ==="
 $batchRead = Call -Method POST -Path '/api/feeds/batch' -Token $token -Body @{ action = 'mark_read'; ids = @($feed1, $feed2, $feed3) }

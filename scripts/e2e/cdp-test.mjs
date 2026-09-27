@@ -219,7 +219,7 @@ async function main() {
   await cdp.evaluate(`(() => { const s = document.querySelector('select[title="排序方式"]'); s.value = 'asc'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
   await sleep(900)
   const ascTitles = await cdp.evaluate(cardTitles)
-  check('排序：最早在前', /Ancient/i.test(ascTitles[0]), JSON.stringify(ascTitles.slice(0, 2)))
+  check('排序：最早在前', /Yesterday/i.test(ascTitles[0]), JSON.stringify(ascTitles.slice(0, 2)))
   await cdp.evaluate(`(() => { const s = document.querySelector('select[title="排序方式"]'); s.value = 'desc'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
   await sleep(900)
 
@@ -302,6 +302,32 @@ async function main() {
   await sleep(400)
   check('Escape 关闭状态面板', await cdp.evaluate(`!document.body.textContent.includes('抓取状态与诊断')`))
 
+  // ---------- 设置面板 ----------
+  await cdp.evaluate(clickByTitle('设置'))
+  await cdp.waitFor(`document.body.textContent.includes('历史文章保留')`, '设置面板')
+  check('设置面板打开', true)
+  check('设置面板显示保留/并发/服务器信息', await cdp.evaluate(
+    `document.body.textContent.includes('清理范围') && document.body.textContent.includes('并发数') && document.body.textContent.includes('服务器检测')`
+  ))
+  check('设置面板给出并发建议', await cdp.evaluate(`/建议值 \\d+/.test(document.body.textContent)`))
+
+  await cdp.waitFor(
+    `(() => { const b = Array.from(document.querySelectorAll('button')).find(x => x.textContent.trim() === '保存'); return !!b && !b.disabled; })()`,
+    '保存按钮就绪'
+  )
+  await cdp.evaluate(clickByText('3 个月'))
+  await sleep(200)
+  await cdp.evaluate(clickByText('保存'))
+  await cdp.waitFor(`!document.body.textContent.includes('历史文章保留')`, '设置面板关闭', 15000)
+  const savedSettings = await api('GET', '/api/settings', undefined, data.token)
+  check('保存设置写回后端', savedSettings.json?.data?.settings?.retention_days === 90,
+    'days=' + savedSettings.json?.data?.settings?.retention_days)
+
+  await api('PUT', '/api/settings', { retention_days: 30, retention_scope: 'read', fetch_concurrency: 4, fetch_interval: '8h' }, data.token)
+  const restoredSettings = await api('GET', '/api/settings', undefined, data.token)
+  check('设置可以改回默认值', restoredSettings.json?.data?.settings?.retention_days === 30,
+    'days=' + restoredSettings.json?.data?.settings?.retention_days)
+
   // ---------- 批量多选 ----------
   await cdp.evaluate(clickByTitle('批量管理订阅'))
   await sleep(400)
@@ -318,6 +344,41 @@ async function main() {
   await cdp.waitFor(`!!document.querySelector('.animate-spin') || document.body.textContent.includes('更新完成') || document.body.textContent.includes('新增')`, '刷新反馈', 60000)
   await sleep(2000)
   check('手动刷新有反馈', await cdp.evaluate(`document.body.textContent.length > 0`))
+
+  // ---------- 移动端侧边栏遮挡 ----------
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await sleep(700)
+  const drawerOpened = await cdp.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('header button')).find(b => b.querySelector('.ph-list'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`)
+  check('移动端汉堡按钮存在', drawerOpened === true)
+  await sleep(700)
+  const drawerLayout = await cdp.evaluate(`(() => {
+    const aside = document.querySelector('aside');
+    if (!aside) return null;
+    const footer = aside.lastElementChild;
+    const asideRect = aside.getBoundingClientRect();
+    const footerRect = footer.getBoundingClientRect();
+    return {
+      viewportHeight: window.innerHeight,
+      asideTop: Math.round(asideRect.top),
+      asideBottom: Math.round(asideRect.bottom),
+      footerTop: Math.round(footerRect.top),
+      footerBottom: Math.round(footerRect.bottom),
+    };
+  })()`)
+  check('移动端侧边栏高度等于视口高度',
+    drawerLayout && drawerLayout.asideBottom <= drawerLayout.viewportHeight + 1 && drawerLayout.asideTop >= -1,
+    JSON.stringify(drawerLayout))
+  check('移动端侧边栏底部内容完整可见',
+    drawerLayout && drawerLayout.footerBottom <= drawerLayout.viewportHeight + 1 && drawerLayout.footerTop >= 0,
+    JSON.stringify(drawerLayout))
+  await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
+  await cdp.send('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
 
   // ---------- 控制台错误 ----------
   const realErrors = cdp.errors.filter(e => !e.includes('unpkg.com') && !e.includes('favicon'))
