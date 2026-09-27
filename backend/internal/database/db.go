@@ -79,12 +79,16 @@ func Migrate(db *gorm.DB, dbPath string) error {
 		}
 	}
 
-	if err := db.AutoMigrate(&Folder{}, &Feed{}, &Article{}); err != nil {
+	if err := db.AutoMigrate(&Folder{}, &Feed{}, &Article{}, &ArticleTombstone{}, &Setting{}); err != nil {
 		return err
 	}
 
 	// 清洗历史数据：把空的 last_error 归一化，避免前端展示异常
 	db.Exec("UPDATE feeds SET last_error = '' WHERE last_error IS NULL")
+
+	// 老库补齐 has_synced：抓取过或已有文章的订阅都视为已同步，
+	// 避免升级后第一次抓取把新文章误标为已读
+	db.Exec("UPDATE feeds SET has_synced = 1 WHERE has_synced = 0 AND (last_fetch > ? OR id IN (SELECT feed_id FROM articles))", time.Time{})
 
 	log.Println("[Migrate] 数据库结构迁移完成")
 	return nil
@@ -176,6 +180,13 @@ func rebuildArticleTable(db *gorm.DB) error {
 		return err
 	}
 
+	// SQLite 的 RENAME 不会重命名索引，旧表上的索引仍然占用原来的名字，
+	// 直接 AutoMigrate 会因为「index idx_articles_feed_id already exists」失败。
+	// 数据复制不依赖这些索引，先删掉，新表会由 AutoMigrate 重新建好。
+	if err := dropTableIndexes(db, legacy); err != nil {
+		return err
+	}
+
 	// 重建标准结构（含复合唯一索引）
 	if err := db.AutoMigrate(&Article{}); err != nil {
 		return err
@@ -198,6 +209,41 @@ func rebuildArticleTable(db *gorm.DB) error {
 	var count int64
 	db.Model(&Article{}).Count(&count)
 	log.Printf("[Migrate] articles 表重建完成，共迁移 %d 篇文章", count)
+	return nil
+}
+
+// dropTableIndexes 删除表上用 CREATE INDEX 建的索引，避免重建表时索引名冲突。
+// sqlite_autoindex_*（由 UNIQUE/主键约束隐式创建）不能也不需要在 SQLite 里显式删除。
+func dropTableIndexes(db *gorm.DB, table string) error {
+	rows, err := db.Raw(fmt.Sprintf("PRAGMA index_list('%s')", strings.ReplaceAll(table, "'", "''"))).Rows()
+	if err != nil {
+		return err
+	}
+
+	var names []string
+	for rows.Next() {
+		var (
+			seq, unique, partial int
+			name, origin         string
+		)
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			rows.Close()
+			return err
+		}
+		// origin: "c" = CREATE INDEX，"u" = UNIQUE 约束，"pk" = 主键
+		if origin == "c" && !strings.HasPrefix(name, "sqlite_autoindex") {
+			names = append(names, name)
+		}
+	}
+	rows.Close()
+
+	for _, name := range names {
+		quoted := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		if err := db.Exec("DROP INDEX IF EXISTS " + quoted).Error; err != nil {
+			return fmt.Errorf("删除旧索引 %s 失败: %w", name, err)
+		}
+		log.Printf("[Migrate] 已删除旧表索引 %s（新表会重建）", name)
+	}
 	return nil
 }
 

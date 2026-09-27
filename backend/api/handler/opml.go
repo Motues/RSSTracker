@@ -230,7 +230,7 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 		go func(feeds []database.Feed) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 			defer cancel()
-			service.FetchAll(ctx, h.DB, feeds, h.Config.FetchConcurrency)
+			service.FetchAll(ctx, h.DB, feeds, h.fetchOptions())
 		}(newFeeds)
 	}
 

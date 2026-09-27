@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net/http"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/settings"
 	"sync"
 	"time"
 
@@ -17,14 +18,59 @@ import (
 	"gorm.io/gorm"
 )
 
-// 共享 HTTP 客户端，带超时和连接复用
-var httpClient = &http.Client{
-	Timeout: 30 * time.Second,
-	Transport: &http.Transport{
-		MaxIdleConns:        20,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     60 * time.Second,
-	},
+// defaultConcurrency 未显式配置时的并发数
+const defaultConcurrency = 4
+
+var (
+	httpClientMu       sync.RWMutex
+	httpClient         = buildHTTPClient(defaultConcurrency)
+	httpClientCapacity = defaultConcurrency
+)
+
+// buildHTTPClient 按并发数构建带超时与连接复用的客户端
+func buildHTTPClient(concurrency int) *http.Client {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	maxIdle := concurrency * 2
+	if maxIdle < 20 {
+		maxIdle = 20
+	}
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        maxIdle,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     60 * time.Second,
+		},
+	}
+}
+
+// ConfigureConcurrency 按抓取并发数调整连接池容量，避免并发提高后连接反复建立
+func ConfigureConcurrency(concurrency int) {
+	concurrency = NormalizeConcurrency(concurrency)
+
+	httpClientMu.Lock()
+	if httpClientCapacity == concurrency {
+		httpClientMu.Unlock()
+		return
+	}
+	previous := httpClient
+	httpClient = buildHTTPClient(concurrency)
+	httpClientCapacity = concurrency
+	httpClientMu.Unlock()
+
+	if previous != nil {
+		if transport, ok := previous.Transport.(*http.Transport); ok {
+			transport.CloseIdleConnections()
+		}
+	}
+}
+
+func currentHTTPClient() *http.Client {
+	httpClientMu.RLock()
+	defer httpClientMu.RUnlock()
+	return httpClient
 }
 
 // UserAgent 抓取订阅源时使用的 UA
@@ -33,10 +79,34 @@ const UserAgent = "Mozilla/5.0 (compatible; RSSTracker/1.0; +http://github.com/M
 // maxFeedBytes 单个订阅源响应的最大读取量，防止异常源撑爆内存
 const maxFeedBytes = 8 << 20 // 8MB
 
+// tombstoneChunkSize 查询墓碑时每次 IN 的 guid 数量
+const tombstoneChunkSize = 500
+
+// FetchOptions 一次抓取使用的运行时参数
+type FetchOptions struct {
+	// Concurrency 并发抓取的订阅源数量（会被夹到 [1, settings.MaxConcurrency]）
+	Concurrency int
+	// RetentionDays 保留天数：发布时间早于它的条目在抓取阶段直接跳过（<= 0 表示不过滤）
+	RetentionDays int
+}
+
+// NormalizeConcurrency 把并发数夹到合法区间
+func NormalizeConcurrency(concurrency int) int {
+	if concurrency < 1 {
+		return 1
+	}
+	if concurrency > settings.MaxConcurrency {
+		return settings.MaxConcurrency
+	}
+	return concurrency
+}
+
 // FetchResult 单次抓取的结果
 type FetchResult struct {
 	FeedID      uint
 	NewArticles int
+	// Skipped 被跳过的条目数（超期或已删除）
+	Skipped     int
 	NotModified bool
 	Duration    time.Duration
 	Err         error
@@ -48,32 +118,64 @@ type FetchSummary struct {
 	Succeeded   int  `json:"succeeded"`
 	Failed      int  `json:"failed"`
 	NewArticles int  `json:"new_articles"`
+	SkippedOld  int  `json:"skipped_old"`
 	TimedOut    bool `json:"timed_out"`
 }
 
+// fetchAttempt 单次尝试的结果
+type fetchAttempt struct {
+	Added       int
+	Skipped     int
+	NotModified bool
+	Retryable   bool
+	Err         error
+}
+
+// fetchCandidate 订阅条目 + 计算出的 GUID
+type fetchCandidate struct {
+	item *gofeed.Item
+	guid string
+}
+
 // FetchAndSync 抓取并同步单个订阅源（失败时按需重试，最终只记一次失败）
-func FetchAndSync(db *gorm.DB, feed *database.Feed) *FetchResult {
-	return FetchAndSyncContext(context.Background(), db, feed)
+func FetchAndSync(db *gorm.DB, feed *database.Feed, opts FetchOptions) *FetchResult {
+	return FetchAndSyncContext(context.Background(), db, feed, opts)
 }
 
 // FetchAndSyncContext 支持取消的抓取
-func FetchAndSyncContext(ctx context.Context, db *gorm.DB, feed *database.Feed) *FetchResult {
+func FetchAndSyncContext(ctx context.Context, db *gorm.DB, feed *database.Feed, opts FetchOptions) *FetchResult {
 	start := time.Now()
 
 	const maxAttempts = 3
+
+	// 是否首次同步只看「有没有成功抓取过」。
+	// 用文章数判断的话，文章被清理干净后会重新被当成首次同步，新文章会被误标为已读。
+	isFirstSync := !feed.HasSynced
+
+	// 超过保留期的条目在入库前就跳过，从源头避免「删掉的老文章又回来」
+	skipBefore := time.Time{}
+	if opts.RetentionDays > 0 {
+		skipBefore = time.Now().AddDate(0, 0, -opts.RetentionDays)
+	}
+
 	var (
-		newArticles int
+		added       int
+		skipped     int
 		notModified bool
 		lastErr     error
-		retryable   bool
 	)
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		newArticles, notModified, retryable, lastErr = attemptFetch(ctx, db, feed)
+		result := attemptFetch(ctx, db, feed, isFirstSync, skipBefore)
+		added += result.Added
+		skipped += result.Skipped
+		notModified = result.NotModified
+		lastErr = result.Err
+
 		if lastErr == nil {
 			break
 		}
-		if !retryable || attempt == maxAttempts {
+		if !result.Retryable || attempt == maxAttempts {
 			break
 		}
 		if ctx.Err() != nil {
@@ -90,7 +192,14 @@ func FetchAndSyncContext(ctx context.Context, db *gorm.DB, feed *database.Feed) 
 	}
 
 	duration := time.Since(start)
-	result := &FetchResult{FeedID: feed.ID, NewArticles: newArticles, NotModified: notModified, Duration: duration, Err: lastErr}
+	result := &FetchResult{
+		FeedID:      feed.ID,
+		NewArticles: added,
+		Skipped:     skipped,
+		NotModified: notModified,
+		Duration:    duration,
+		Err:         lastErr,
+	}
 
 	if lastErr != nil {
 		recordFailure(db, feed, lastErr)
@@ -109,11 +218,14 @@ func FetchAndSyncContext(ctx context.Context, db *gorm.DB, feed *database.Feed) 
 	return result
 }
 
-// attemptFetch 执行一次抓取与入库。返回值：新增文章数、是否 304、是否可重试、错误
-func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed) (int, bool, bool, error) {
+// attemptFetch 执行一次抓取与入库
+func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed, isFirstSync bool, skipBefore time.Time) *fetchAttempt {
+	out := &fetchAttempt{}
+
 	req, err := http.NewRequestWithContext(ctx, "GET", feed.URL, nil)
 	if err != nil {
-		return 0, false, false, fmt.Errorf("请求构造失败: %w", err)
+		out.Err = fmt.Errorf("请求构造失败: %w", err)
+		return out
 	}
 
 	// 条件请求：如果之前抓取过，添加 If-Modified-Since 头
@@ -125,38 +237,48 @@ func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed) (int, b
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, text/html;q=0.7, */*;q=0.5")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
-	resp, err := httpClient.Do(req)
+	resp, err := currentHTTPClient().Do(req)
 	if err != nil {
-		return 0, false, true, err
+		out.Err = err
+		out.Retryable = true
+		return out
 	}
 	defer resp.Body.Close()
 
+	now := time.Now()
+
 	// 304 Not Modified：内容未变更，跳过本次同步
 	if resp.StatusCode == http.StatusNotModified {
-		now := time.Now()
-		db.Model(&database.Feed{}).Where("id = ?", feed.ID).Update("last_fetch", now)
+		db.Model(&database.Feed{}).Where("id = ?", feed.ID).Updates(map[string]interface{}{
+			"last_fetch": now,
+			"has_synced": true,
+		})
 		feed.LastFetch = now
-		return 0, true, false, nil
+		feed.HasSynced = true
+		out.NotModified = true
+		return out
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		// 5xx / 429 可能是暂时性的，允许重试
-		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
-		return 0, false, retryable, fmt.Errorf("HTTP %d", resp.StatusCode)
+		out.Retryable = resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		out.Err = fmt.Errorf("HTTP %d", resp.StatusCode)
+		return out
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
 	if err != nil {
-		return 0, false, true, err
+		out.Err = err
+		out.Retryable = true
+		return out
 	}
 
 	fp := gofeed.NewParser()
 	parsedFeed, err := fp.ParseString(string(body))
 	if err != nil {
-		return 0, false, false, fmt.Errorf("解析失败: %w", err)
+		out.Err = fmt.Errorf("解析失败: %w", err)
+		return out
 	}
-
-	now := time.Now()
 
 	// 更新 Feed 信息及最后抓取时间，并重置失败计数
 	// 注意：必须用 map 传零值，struct 的 Updates 会跳过零值字段
@@ -167,6 +289,7 @@ func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed) (int, b
 		"fail_count":  0,
 		"is_failed":   false,
 		"last_error":  "",
+		"has_synced":  true,
 	})
 	// 同步内存中的结构体，供调用方使用最新值
 	feed.Title = parsedFeed.Title
@@ -175,38 +298,45 @@ func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed) (int, b
 	feed.FailCount = 0
 	feed.IsFailed = false
 	feed.LastError = ""
+	feed.HasSynced = true
 
-	// 判断是否是首次同步
-	var existingArticleCount int64
-	db.Model(&database.Article{}).Where("feed_id = ?", feed.ID).Count(&existingArticleCount)
-	isFirstSync := existingArticleCount == 0
-
-	added := 0
+	// 预先算好 guid，再一次性查出被删除过的条目，避免逐条查库
+	candidates := make([]fetchCandidate, 0, len(parsedFeed.Items))
 	for _, item := range parsedFeed.Items {
-		guid := item.GUID
-		if guid == "" {
-			identifier := item.Title + item.Link
-			if item.Published != "" {
-				identifier += item.Published
-			}
-			guid = fmt.Sprintf("%x", md5.Sum([]byte(identifier)))
-		}
+		candidates = append(candidates, fetchCandidate{item: item, guid: articleGUID(item)})
+	}
+	removed, err := loadTombstones(db, feed.ID, candidates)
+	if err != nil {
+		log.Printf("[Fetch] feed#%d 读取删除记录失败: %v", feed.ID, err)
+	}
 
-		var article database.Article
-		// 按 (feed_id, guid) 定位，不同订阅源的相同 GUID 互不影响
-		db.Where("feed_id = ? AND guid = ?", feed.ID, guid).Limit(1).Find(&article)
-		if article.ID != 0 {
+	for _, candidate := range candidates {
+		if removed[candidate.guid] {
+			out.Skipped++
 			continue
 		}
 
+		item := candidate.item
 		pubDate := item.PublishedParsed
 		if pubDate == nil {
 			pubDate = &now
 		}
+		// 早于保留期的条目直接跳过，不再入库
+		if !skipBefore.IsZero() && item.PublishedParsed != nil && pubDate.Before(skipBefore) {
+			out.Skipped++
+			continue
+		}
+
+		var article database.Article
+		// 按 (feed_id, guid) 定位，不同订阅源的相同 GUID 互不影响
+		db.Where("feed_id = ? AND guid = ?", feed.ID, candidate.guid).Limit(1).Find(&article)
+		if article.ID != 0 {
+			continue
+		}
 
 		newArticle := database.Article{
 			FeedID:      feed.ID,
-			GUID:        guid,
+			GUID:        candidate.guid,
 			Title:       item.Title,
 			Link:        item.Link,
 			Description: item.Description,
@@ -218,27 +348,64 @@ func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed) (int, b
 			continue
 		}
 
-		added++
+		out.Added++
 		if !isFirstSync {
 			db.Model(&database.Feed{}).Where("id = ?", feed.ID).Update("unread_count", gorm.Expr("unread_count + ?", 1))
 			feed.UnreadCount++
 		}
 	}
-	return added, false, false, nil
+	return out
+}
+
+// articleGUID 取条目 GUID，缺失时用标题+链接+时间生成稳定的 md5
+func articleGUID(item *gofeed.Item) string {
+	if item.GUID != "" {
+		return item.GUID
+	}
+	identifier := item.Title + item.Link
+	if item.Published != "" {
+		identifier += item.Published
+	}
+	return fmt.Sprintf("%x", md5.Sum([]byte(identifier)))
+}
+
+// loadTombstones 查出本批条目里已被清理删除的 guid 集合
+func loadTombstones(db *gorm.DB, feedID uint, candidates []fetchCandidate) (map[string]bool, error) {
+	removed := make(map[string]bool)
+	if len(candidates) == 0 {
+		return removed, nil
+	}
+
+	guids := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		guids = append(guids, candidate.guid)
+	}
+
+	for start := 0; start < len(guids); start += tombstoneChunkSize {
+		end := min(start+tombstoneChunkSize, len(guids))
+		var found []string
+		if err := db.Model(&database.ArticleTombstone{}).
+			Where("feed_id = ? AND guid IN ?", feedID, guids[start:end]).
+			Pluck("guid", &found).Error; err != nil {
+			return removed, err
+		}
+		for _, guid := range found {
+			removed[guid] = true
+		}
+	}
+	return removed, nil
 }
 
 // FetchAll 并发抓取多个订阅源，单个失败不影响其他源
-func FetchAll(ctx context.Context, db *gorm.DB, feeds []database.Feed, concurrency int) FetchSummary {
+func FetchAll(ctx context.Context, db *gorm.DB, feeds []database.Feed, opts FetchOptions) FetchSummary {
 	summary := FetchSummary{Total: len(feeds)}
 	if len(feeds) == 0 {
 		return summary
 	}
-	if concurrency < 1 {
-		concurrency = 1
-	}
-	if concurrency > 10 {
-		concurrency = 10
-	}
+
+	concurrency := NormalizeConcurrency(opts.Concurrency)
+	opts.Concurrency = concurrency
+	ConfigureConcurrency(concurrency)
 
 	var (
 		mu sync.Mutex
@@ -254,7 +421,7 @@ func FetchAll(ctx context.Context, db *gorm.DB, feeds []database.Feed, concurren
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			res := FetchAndSyncContext(ctx, db, &feed)
+			res := FetchAndSyncContext(ctx, db, &feed, opts)
 			mu.Lock()
 			defer mu.Unlock()
 			if res.Err != nil {
@@ -262,6 +429,7 @@ func FetchAll(ctx context.Context, db *gorm.DB, feeds []database.Feed, concurren
 			} else {
 				summary.Succeeded++
 				summary.NewArticles += res.NewArticles
+				summary.SkippedOld += res.Skipped
 			}
 		}()
 	}

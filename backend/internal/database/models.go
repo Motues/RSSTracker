@@ -36,6 +36,10 @@ type Feed struct {
 
 	SuggestedURL string `json:"suggested_url"`
 
+	// HasSynced 是否完成过至少一次成功抓取。
+	// 用它判断「首次同步」比「文章数为 0」更可靠：文章被清理干净后不会再次被当成首次同步。
+	HasSynced bool `gorm:"default:false" json:"has_synced"`
+
 	// DisplayTitle 非持久化字段，返回给前端时填充（自定义标题优先）
 	DisplayTitle string `gorm:"-" json:"display_title"`
 }
@@ -62,4 +66,21 @@ type Article struct {
 	Description string    `json:"description"`
 	IsRead      bool      `gorm:"default:false;index" json:"is_read"`
 	IsStarred   bool      `gorm:"default:false;index" json:"is_starred"`
+}
+
+// ArticleTombstone 记录被清理掉的文章（feed_id + guid）。
+// 抓取时命中墓碑的条目会直接跳过，避免「删掉的老文章下次更新又被写回来」。
+type ArticleTombstone struct {
+	ID uint `gorm:"primaryKey" json:"id"`
+	// FeedID + GUID 唯一，同一个订阅源的同一条文章只留一条墓碑
+	FeedID uint   `gorm:"uniqueIndex:idx_tombstone_feed_guid,priority:1;index" json:"feed_id"`
+	GUID   string `gorm:"uniqueIndex:idx_tombstone_feed_guid,priority:2" json:"guid"`
+	// RemovedAt 删除时间，用于按保留期回收墓碑本身
+	RemovedAt time.Time `gorm:"index" json:"removed_at"`
+}
+
+// Setting 运行时设置（键值对），没有落库的项回退到环境变量默认值
+type Setting struct {
+	Name  string `gorm:"primaryKey" json:"name"`
+	Value string `json:"value"`
 }

@@ -3,36 +3,116 @@ package service
 import (
 	"log"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/settings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// CleanupOldArticles 清理历史文章：只删除「已读、未收藏且发布时间超过 retentionDays 天」的文章。
-// 未读与已收藏文章永远不会被自动删除。retentionDays <= 0 表示不清理。
-func CleanupOldArticles(db *gorm.DB, retentionDays int) (int64, error) {
+// cleanupBatchSize 每批处理的行数，避免一次性把大量文章读进内存
+const cleanupBatchSize = 500
+
+// CleanupOldArticles 清理历史文章。
+//
+// scope = settings.ScopeRead 时只删「已读、未收藏」的超期文章；
+// scope = settings.ScopeAll 时超期文章都删（收藏仍然保留）。
+// retentionDays <= 0 表示不清理。
+//
+// 删除前会把 (feed_id, guid) 写入 article_tombstones，
+// 这样下次抓取时老文章不会被重新写回、更不会变成未读。
+func CleanupOldArticles(db *gorm.DB, retentionDays int, scope string) (int64, error) {
 	if retentionDays <= 0 {
 		return 0, nil
+	}
+	if scope != settings.ScopeAll {
+		scope = settings.ScopeRead
 	}
 
 	cutoff := time.Now().AddDate(0, 0, -retentionDays)
 
-	res := db.Where("is_read = ? AND is_starred = ? AND pub_date < ?", true, false, cutoff).
-		Delete(&database.Article{})
-	if res.Error != nil {
-		return 0, res.Error
+	deleted, err := deleteExpiredArticles(db, cutoff, scope)
+	if err != nil {
+		return deleted, err
 	}
 
-	if res.RowsAffected == 0 {
+	// 墓碑只用于挡住「还会被重新抓回来」的文章：
+	// 超过 cutoff 之后，任何被删文章都已早于保留期，抓取阶段也会跳过，可以安全回收
+	if res := db.Where("removed_at < ?", cutoff).Delete(&database.ArticleTombstone{}); res.Error != nil {
+		log.Printf("[Cleanup] 回收过期墓碑失败（可忽略）: %v", res.Error)
+	}
+
+	if deleted == 0 {
 		return 0, nil
 	}
 
-	log.Printf("[Cleanup] 已清理 %d 篇超过 %d 天的已读文章（截止 %s）", res.RowsAffected, retentionDays, cutoff.Format("2006-01-02"))
+	log.Printf("[Cleanup] 已清理 %d 篇超过 %d 天的文章（范围 %s，截止 %s）",
+		deleted, retentionDays, scope, cutoff.Format("2006-01-02"))
 
 	// 回收磁盘空间（尽力而为，失败不影响主流程）
 	if err := db.Exec("VACUUM").Error; err != nil {
 		log.Printf("[Cleanup] VACUUM 失败（可忽略）: %v", err)
 	}
 
-	return res.RowsAffected, nil
+	return deleted, nil
+}
+
+// deleteExpiredArticles 分批删除超期文章并写入墓碑
+func deleteExpiredArticles(db *gorm.DB, cutoff time.Time, scope string) (int64, error) {
+	var total int64
+	removedAt := time.Now()
+
+	for {
+		var batch []database.Article
+		query := db.Model(&database.Article{}).
+			Select("id, feed_id, guid, is_read").
+			Where("pub_date < ? AND is_starred = ?", cutoff, false)
+		if scope != settings.ScopeAll {
+			query = query.Where("is_read = ?", true)
+		}
+		if err := query.Order("id asc").Limit(cleanupBatchSize).Find(&batch).Error; err != nil {
+			return total, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+
+		tombstones := make([]database.ArticleTombstone, 0, len(batch))
+		ids := make([]uint, 0, len(batch))
+		unreadPerFeed := make(map[uint]int)
+		for _, article := range batch {
+			tombstones = append(tombstones, database.ArticleTombstone{
+				FeedID:    article.FeedID,
+				GUID:      article.GUID,
+				RemovedAt: removedAt,
+			})
+			ids = append(ids, article.ID)
+			if !article.IsRead {
+				unreadPerFeed[article.FeedID]++
+			}
+		}
+
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).
+			CreateInBatches(tombstones, 200).Error; err != nil {
+			return total, err
+		}
+
+		res := db.Where("id IN ?", ids).Delete(&database.Article{})
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+
+		// 删掉的是未读文章时，同步修正订阅源的未读数
+		for feedID, count := range unreadPerFeed {
+			db.Model(&database.Feed{}).Where("id = ?", feedID).
+				UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - ?, 0)", count))
+		}
+
+		if res.RowsAffected == 0 || len(batch) < cleanupBatchSize {
+			break
+		}
+	}
+
+	return total, nil
 }
