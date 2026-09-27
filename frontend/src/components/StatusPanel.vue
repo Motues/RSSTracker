@@ -17,9 +17,17 @@
       <!-- 维护操作 -->
       <div class="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800">
         <p class="text-xs text-blue-700 dark:text-blue-300 flex-1 min-w-[200px]">
-          自动保留策略：已读且超过 <b>{{ data.summary.retention_days }}</b> 天的文章会被清理（未读与收藏永不删除）；
+          <template v-if="data.summary.retention_days > 0">
+            自动保留策略：{{ retentionScopeLabel }}超过 <b>{{ data.summary.retention_days }}</b> 天的文章会被清理；
+          </template>
+          <template v-else>自动保留策略：<b>已关闭</b>（不会自动清理历史文章）；</template>
           抓取间隔 <b>{{ data.summary.fetch_interval }}</b>，并发 <b>{{ data.summary.concurrency }}</b>。
         </p>
+        <button class="text-xs px-2 py-1.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100
+                       dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 flex items-center gap-1"
+                @click="emit('open-settings')">
+          <i class="ph ph-gear"></i>修改设置
+        </button>
         <button class="text-xs px-2 py-1.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-100
                        dark:border-blue-600 dark:text-blue-200 dark:hover:bg-blue-900/40 flex items-center gap-1"
                 :disabled="refreshing" @click="emit('refresh-all')">
@@ -27,7 +35,7 @@
         </button>
         <button class="text-xs px-2 py-1.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100
                        dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 flex items-center gap-1"
-                @click="emit('cleanup', data.summary.retention_days)">
+                @click="emit('cleanup', { days: data.summary.retention_days, scope: data.summary.retention_scope })">
           <i class="ph ph-broom"></i>立即清理历史文章
         </button>
       </div>
@@ -113,7 +121,11 @@ const props = defineProps({
   data: { type: Object, default: null },
 })
 
-const emit = defineEmits(['close', 'refresh-all', 'refresh-feed', 'apply-suggest', 'edit', 'delete', 'cleanup'])
+const emit = defineEmits(['close', 'refresh-all', 'refresh-feed', 'apply-suggest', 'edit', 'delete', 'cleanup', 'open-settings'])
+
+const retentionScopeLabel = computed(() =>
+  props.data?.summary?.retention_scope === 'all' ? '所有' : '已读且'
+)
 
 const summaryCards = computed(() => {
   const summary = props.data?.summary || {}

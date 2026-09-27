@@ -1,5 +1,5 @@
 <template>
-  <aside :class="['w-64 shrink-0 bg-gray-50 dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col z-30 sidebar-transition h-full',
+  <aside :class="['w-64 shrink-0 bg-gray-50 dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col z-30 sidebar-transition h-full safe-bottom',
                   'absolute left-0 md:static',
                   open ? 'translate-x-0' : '-translate-x-full md:translate-x-0']">
 
@@ -31,7 +31,7 @@
     <input ref="opmlInput" type="file" accept=".opml,.xml" class="hidden" @change="onOpmlSelected">
 
     <!-- 列表 -->
-    <div class="flex-1 overflow-y-auto p-2">
+    <div class="flex-1 min-h-0 overflow-y-auto p-2">
       <button class="nav-row" :class="isAllActive ? navActive : navIdle" @click="emit('select-all')">
         <i class="ph ph-list-dashes mr-2 text-lg"></i>
         <span class="flex-1 text-left">全部文章</span>

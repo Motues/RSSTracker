@@ -42,6 +42,18 @@ body {
   transition: transform 0.3s ease-in-out;
 }
 
+/* 视口高度：手机上 100vh 会把地址栏区域也算进去，导致底部内容被遮挡。
+   优先用 dvh（随地址栏收缩/展开实时变化），不支持的浏览器回退 100vh。 */
+.app-viewport {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* 避开刘海屏 / Home 指示条等安全区 */
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 /* 键盘选中的文章卡片 */
 .article-selected {
   box-shadow: 0 0 0 2px rgb(59 130 246 / 0.6);
