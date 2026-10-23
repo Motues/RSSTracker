@@ -72,7 +72,7 @@
             <i :class="['ph text-sm', isCollapsed(folder.id) ? 'ph-caret-right' : 'ph-caret-down']"></i>
           </button>
           <span class="truncate flex-1 text-sm font-medium">{{ folder.name }}</span>
-          <span v-if="folder.unread_count > 0" :class="selectedFolderId === folder.id ? badgeActive : badgeIdle">{{ folder.unread_count }}</span>
+          <span v-if="folderUnread(folder.id) > 0" :class="selectedFolderId === folder.id ? badgeActive : badgeIdle">{{ folderUnread(folder.id) }}</span>
           <div class="hidden md:group-hover:flex items-center shrink-0">
             <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="上移" @click.stop="emit('move-folder', { id: folder.id, direction: -1 })">
               <i class="ph ph-arrow-up text-sm"></i>
@@ -207,6 +207,10 @@ const grouped = computed(() => {
 })
 
 const isCollapsed = id => collapsed.value.has(id)
+
+// 分组未读数直接由订阅计算，阅读/标记已读后无需等接口刷新就能立即同步
+const folderUnread = id =>
+  (grouped.value.map.get(id) || []).reduce((sum, feed) => sum + (feed.unread_count || 0), 0)
 const toggleCollapse = id => {
   const next = new Set(collapsed.value)
   if (next.has(id)) next.delete(id)

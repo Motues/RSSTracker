@@ -131,7 +131,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, nextTick, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, downloadOpml, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
@@ -149,6 +149,8 @@ import StatusPanel from '../components/StatusPanel.vue'
 import SettingsModal from '../components/SettingsModal.vue'
 
 const GROUPED_LIMIT = 300
+// 侧边栏未读计数轮询间隔（页面隐藏时暂停）
+const SIDEBAR_SYNC_MS = 30000
 
 const router = useRouter()
 const toast = useToast()
@@ -162,6 +164,10 @@ const totalPages = ref(1)
 const articlesLoading = ref(false)
 const refreshing = ref(false)
 const sidebarOpen = ref(false)
+
+let sidebarTimer = null
+let sidebarSyncing = false
+let pendingWrites = 0
 
 const statusData = ref(null)
 const statusSummary = ref(null)
@@ -265,6 +271,24 @@ const loadStatus = async () => {
   } finally {
     statusLoading.value = false
   }
+}
+
+// 后台定时抓取或其它标签页产生新未读时，无需手动刷新就能同步侧边栏计数。
+// 只刷新订阅/分组数据，不重载文章列表，避免打断阅读与滚动位置。
+const syncSidebar = async () => {
+  if (sidebarSyncing || refreshing.value || pendingWrites > 0) return
+  sidebarSyncing = true
+  try {
+    await Promise.all([loadFeeds(), loadFolders()])
+  } catch (e) {
+    // 轮询失败保持旧数据，下一轮再试
+  } finally {
+    sidebarSyncing = false
+  }
+}
+
+const onVisibilityChange = () => {
+  if (!document.hidden) syncSidebar()
 }
 
 const queryParams = () => {
@@ -406,8 +430,9 @@ const markAsRead = async article => {
   const feed = feeds.value.find(f => f.id === article.feed_id)
   if (feed && feed.unread_count > 0) feed.unread_count -= 1
   try {
+    pendingWrites++
     await articlesApi.markRead(article.id)
-  } catch (e) { /* 静默失败，下次刷新会纠正 */ }
+  } catch (e) { /* 静默失败，下次刷新会纠正 */ } finally { pendingWrites-- }
 }
 
 const toggleRead = async article => {
@@ -419,11 +444,14 @@ const toggleRead = async article => {
     else feed.unread_count = (feed.unread_count || 0) + 1
   }
   try {
+    pendingWrites++
     if (nextRead) await articlesApi.markRead(article.id)
     else await articlesApi.markUnread(article.id)
     if (!nextRead && prefs.filterStatus === 'read') loadArticles()
   } catch (e) {
     toast.error(errMsg(e, '更新阅读状态失败'))
+  } finally {
+    pendingWrites--
   }
 }
 
@@ -861,5 +889,15 @@ onMounted(async () => {
   await loadArticles()
   loadStatus()
   loadSettings()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  sidebarTimer = setInterval(() => {
+    if (!document.hidden) syncSidebar()
+  }, SIDEBAR_SYNC_MS)
+})
+
+onBeforeUnmount(() => {
+  if (sidebarTimer) clearInterval(sidebarTimer)
+  sidebarTimer = null
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>

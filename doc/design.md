@@ -154,6 +154,9 @@ frontend/src/
 - 所有交互反馈走 Toast / 确认弹窗，不再使用原生 `alert()` / `confirm()`
 - 移动端整体高度用 `100dvh`（`style.css` 的 `.app-viewport`，回退 `100vh`），避免手机浏览器地址栏
   让 `100vh` 超出可视区域、侧边栏抽屉底部被遮挡；侧边栏再加 `env(safe-area-inset-bottom)` 避开 Home 指示条
+- 侧边栏计数由 `Dashboard.vue` 每 30 秒轮询 `GET /api/feeds` + `GET /api/folders` 同步（`document.hidden` 时暂停），
+  只更新计数、不重载文章列表，避免打断阅读；分组未读数直接由订阅未读数求和，阅读/标记已读后立即生效
+- 订阅行固定 32px 高，编辑/删除按钮用 `invisible → group-hover:visible` 常驻占位，hover 不改变行高与标题宽度
 
 ## 时序图
 
