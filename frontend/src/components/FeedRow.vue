@@ -18,11 +18,13 @@
 
     <span v-if="feed.unread_count > 0" :class="badgeClass">{{ feed.unread_count }}</span>
 
-    <div v-if="!selecting" class="hidden md:group-hover:flex items-center shrink-0">
-      <button class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10" title="编辑订阅" @click.stop="emit('edit', feed)">
+    <!-- 操作区始终占位（invisible），只在 hover 时显示，避免撑高行或让标题宽度跳动 -->
+    <div v-if="!selecting"
+         class="hidden md:flex items-center shrink-0 invisible group-hover:visible group-focus-within:visible">
+      <button class="w-6 h-6 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10" title="编辑订阅" @click.stop="emit('edit', feed)">
         <i class="ph ph-pencil-simple"></i>
       </button>
-      <button class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10" title="删除订阅" @click.stop="emit('remove', feed)">
+      <button class="w-6 h-6 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10" title="删除订阅" @click.stop="emit('remove', feed)">
         <i class="ph ph-trash"></i>
       </button>
     </div>
@@ -46,7 +48,7 @@ const emit = defineEmits(['select', 'toggle-select', 'edit', 'remove', 'dragstar
 const displayName = computed(() => props.feed.display_title || props.feed.title || props.feed.url)
 
 const rowClass = computed(() => [
-  'group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer text-sm transition-colors',
+  'group flex items-center gap-2 px-2 h-8 rounded-md cursor-pointer text-sm transition-colors',
   props.active
     ? 'bg-blue-600 text-white'
     : 'hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200',
