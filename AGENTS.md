@@ -38,7 +38,7 @@ RSSTracker/
 │   └── main.go             # 入口 + 路由注册
 ├── frontend/
 │   ├── src/
-│   │   ├── components/     # 展示组件（Sidebar/AppHeader/ArticleList/ArticleCard/弹窗/StatusPanel/AppToast…）
+│   │   ├── components/     # 展示组件（Sidebar/AppHeader/ArticleList/ArticleCard/BaseDropdown/弹窗/StatusPanel/AppToast…）
 │   │   ├── composables/    # useToast useTheme useUiState useKeyboard
 │   │   ├── utils/format.js # 格式化 + 无 Referer 跳转
 │   │   ├── views/          # Login.vue / Dashboard.vue（状态编排层）
@@ -160,9 +160,9 @@ pnpm build            # 产物输出到 ../backend/dist
 | 脚本 | 断言 |
 | --- | --- |
 | `api-test.ps1` | 127 项后端接口（含设置接口、墓碑防复活、保留范围） |
-| `cdp-test.mjs` | 46 项界面交互（真实点击、0 JS 运行时错误，含设置面板与移动端侧边栏布局） |
+| `cdp-test.mjs` | 62 项界面交互（真实点击、0 JS 运行时错误，含订阅源搜索、自绘下拉菜单、设置输入框深色适配、设置面板与移动端侧边栏布局） |
 | `migration-test.ps1` | 10 项旧库迁移 |
-| `screenshot.mjs` | 亮/暗/状态面板/移动端/移动端侧边栏截图 |
+| `screenshot.mjs` | 亮/暗/状态面板/设置/下拉菜单/移动端/移动端侧边栏/侧边栏搜索截图 |
 
 > `api-test.ps1` 是 **ASCII only** 的（PowerShell 5.1 会按 ANSI 读文件）：
 > 在里面写中文注释可能吃掉下一行代码，新增内容请用英文注释。

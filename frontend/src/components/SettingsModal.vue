@@ -36,7 +36,7 @@
             <label v-for="option in scopeOptions" :key="option.value"
                    class="flex items-start gap-2 p-2 rounded-md border cursor-pointer transition
                           border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/40">
-              <input v-model="form.retention_scope" type="radio" :value="option.value" class="mt-0.5">
+              <input v-model="form.retention_scope" type="radio" :value="option.value" class="mt-0.5 accent-blue-600">
               <span class="text-xs">
                 <span class="font-medium text-gray-700 dark:text-gray-200">{{ option.label }}</span>
                 <span class="block text-gray-400">{{ option.hint }}</span>
@@ -257,9 +257,15 @@ const chipClass = active =>
   border-color: rgb(59 130 246);
 }
 
-:global(.dark) .input-field {
+/* 注意：scoped 样式里不要写 `:global(.dark) .input-field`，
+   Vue 的 scoped 转换会丢掉 `.input-field`，导致深色规则只落到 <html> 上。 */
+.dark .input-field {
   border-color: rgb(75 85 99);
   background-color: rgb(17 24 39);
   color: rgb(243 244 246);
+}
+
+.dark .input-field::placeholder {
+  color: rgb(107 114 128);
 }
 </style>

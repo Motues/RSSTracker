@@ -21,12 +21,7 @@
 
       <div>
         <label class="block text-sm text-gray-600 dark:text-gray-300 mb-1">所属分组</label>
-        <select v-model="folderValue"
-                class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600
-                       bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500">
-          <option value="none">未分组</option>
-          <option v-for="folder in folders" :key="folder.id" :value="String(folder.id)">{{ folder.name }}</option>
-        </select>
+        <BaseDropdown v-model="folderValue" :options="folderOptions" size="sm" block title="所属分组" />
       </div>
 
       <div v-if="feed?.suggested_url" class="p-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700">
@@ -56,8 +51,9 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
+import BaseDropdown from './BaseDropdown.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -71,6 +67,11 @@ const emit = defineEmits(['close', 'save', 'apply-suggest'])
 const customTitle = ref('')
 const url = ref('')
 const folderValue = ref('none')
+
+const folderOptions = computed(() => [
+  { value: 'none', label: '未分组' },
+  ...props.folders.map(folder => ({ value: String(folder.id), label: folder.name })),
+])
 
 watch(
   () => props.open,
