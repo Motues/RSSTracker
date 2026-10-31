@@ -18,12 +18,14 @@
     </div>
 
     <div class="flex items-center gap-2">
-      <select :disabled="!selectedCount" :value="''" @change="onMove"
-              class="flex-1 text-xs px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 disabled:opacity-50">
-        <option value="">移动到分组…</option>
-        <option value="none">未分组</option>
-        <option v-for="folder in folders" :key="folder.id" :value="String(folder.id)">{{ folder.name }}</option>
-      </select>
+      <BaseDropdown class="flex-1 min-w-0"
+                    :model-value="''"
+                    :options="moveOptions"
+                    placeholder="移动到分组…"
+                    :disabled="!selectedCount"
+                    size="xs"
+                    title="移动到分组"
+                    @update:modelValue="onMove" />
       <button :disabled="!selectedCount" :class="actionClass('red')" @click="emit('action', { action: 'delete' })">
         <i class="ph ph-trash mr-1"></i>删除
       </button>
@@ -32,13 +34,21 @@
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import BaseDropdown from './BaseDropdown.vue'
+
+const props = defineProps({
   selectedCount: { type: Number, default: 0 },
   allSelected: { type: Boolean, default: false },
   folders: { type: Array, default: () => [] },
 })
 
 const emit = defineEmits(['select-all', 'clear', 'action'])
+
+const moveOptions = computed(() => [
+  { value: 'none', label: '未分组' },
+  ...props.folders.map(folder => ({ value: String(folder.id), label: folder.name })),
+])
 
 const actionClass = color => {
   const palette = {
@@ -49,9 +59,7 @@ const actionClass = color => {
   return `flex items-center justify-center text-xs px-2 py-1.5 rounded border transition disabled:opacity-40 ${palette[color]}`
 }
 
-const onMove = event => {
-  const value = event.target.value
-  event.target.value = ''
+const onMove = value => {
   if (!value) return
   emit('action', { action: 'move', move_to: value })
 }

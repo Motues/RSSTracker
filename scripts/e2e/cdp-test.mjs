@@ -1,5 +1,6 @@
 // 前端端到端测试：通过 Chrome DevTools Protocol 驱动无头浏览器
-// 覆盖：登录、列表渲染、搜索、排序、时间范围、收藏、视图切换、分组视图、暗色模式、快捷键、批量多选
+// 覆盖：登录、列表渲染、订阅源搜索、文章搜索、自绘下拉菜单、排序、时间范围、收藏、视图切换、
+//       分组视图、暗色模式、设置输入框深色适配、快捷键、批量多选
 const BASE = 'http://127.0.0.1:14080'
 const DEBUG = 'http://127.0.0.1:9222'
 const FEED = 'http://127.0.0.1:18081'
@@ -153,6 +154,21 @@ const clickByText = text => `(() => {
   return true;
 })()`
 
+// 自绘下拉菜单：按 trigger 的 title 打开，再点菜单里的 data-value
+const openDropdown = title => `(() => {
+  const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title') || '') === ${JSON.stringify(title)});
+  if (!el) return false;
+  el.click();
+  return true;
+})()`
+
+const clickOption = value => `(() => {
+  const el = document.querySelector('[role="listbox"] [data-value="${value}"]');
+  if (!el) return false;
+  el.click();
+  return true;
+})()`
+
 const cardTitles = `Array.from(document.querySelectorAll('a[data-article-index]')).map(a => (a.querySelector('h3')?.textContent || a.textContent).trim())`
 
 async function main() {
@@ -199,6 +215,49 @@ async function main() {
   check('侧边栏渲染订阅与分组', await cdp.evaluate(`document.querySelector('aside').textContent.includes('Tech') && document.querySelector('aside').textContent.includes('News')`))
   check('侧边栏显示未读计数', /\d/.test(await cdp.evaluate(`document.querySelector('aside').textContent`)))
   check('结果统计信息显示', (await cdp.evaluate(`document.querySelector('header p')?.textContent || ''`)).includes('共'))
+  check('页面不再使用原生下拉框', await cdp.evaluate(`!document.querySelector('select')`))
+
+  // ---------- 订阅源搜索（侧边栏） ----------
+  const feedRowCount = `document.querySelectorAll('aside [data-feed-id]').length`
+  check('侧边栏默认显示全部订阅', await cdp.evaluate(`${feedRowCount} === 2`), 'count=' + (await cdp.evaluate(feedRowCount)))
+  await cdp.evaluate(setInput('aside input[aria-label="搜索订阅源"]', 'Main'))
+  await sleep(300)
+  check('订阅源搜索按昵称过滤', await cdp.evaluate(`${feedRowCount} === 1`), 'count=' + (await cdp.evaluate(feedRowCount)))
+  await cdp.evaluate(setInput('aside input[aria-label="搜索订阅源"]', 'blog/feed'))
+  await sleep(300)
+  check('订阅源搜索按网址过滤', await cdp.evaluate(`${feedRowCount} === 1`), 'count=' + (await cdp.evaluate(feedRowCount)))
+  await cdp.evaluate(setInput('aside input[aria-label="搜索订阅源"]', 'zzz-no-feed'))
+  await sleep(300)
+  check('订阅源搜索无结果显示空状态', await cdp.evaluate(`document.querySelector('aside').textContent.includes('没有匹配')`))
+  await cdp.evaluate(setInput('aside input[aria-label="搜索订阅源"]', ''))
+  await sleep(300)
+  check('清空订阅搜索后恢复列表', await cdp.evaluate(`${feedRowCount} === 2`), 'count=' + (await cdp.evaluate(feedRowCount)))
+
+  // ---------- 编辑订阅：自定义分组下拉 ----------
+  await cdp.evaluate(`(() => {
+    const row = document.querySelector('aside [data-feed-id]');
+    const btn = row && row.querySelector('button[title="编辑订阅"]');
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`)
+  await cdp.waitFor(`document.body.textContent.includes('编辑订阅')`, '编辑订阅弹窗')
+  check('编辑订阅弹窗打开', true)
+  await cdp.evaluate(openDropdown('所属分组'))
+  await sleep(150)
+  check('编辑订阅分组为自定义下拉', await cdp.evaluate(`!!document.querySelector('[role="listbox"]')`))
+  check('编辑订阅下拉包含全部分组', await cdp.evaluate(`['未分组','Tech','News'].every(t => document.querySelector('[role="listbox"]').textContent.includes(t))`))
+  await cdp.evaluate(`(() => {
+    const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title') || '') === '所属分组');
+    if (!el) return false;
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return true;
+  })()`)
+  await sleep(300)
+  check('Esc 只关闭下拉菜单不关闭弹窗', await cdp.evaluate(`!document.querySelector('[role="listbox"]') && document.body.textContent.includes('编辑订阅')`))
+  await cdp.evaluate(clickByText('取消'))
+  await sleep(300)
+  check('关闭编辑订阅弹窗', await cdp.evaluate(`!document.body.textContent.includes('编辑订阅')`))
 
   // ---------- 搜索 ----------
   await cdp.evaluate(setInput('input[type="search"]', 'alpha'))
@@ -215,20 +274,29 @@ async function main() {
   const restored = await cdp.evaluate(cardTitles)
   check('清空搜索后恢复列表', restored.length === data.unreadCount, 'count=' + restored.length)
 
-  // ---------- 排序 ----------
-  await cdp.evaluate(`(() => { const s = document.querySelector('select[title="排序方式"]'); s.value = 'asc'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+  // ---------- 排序（自绘下拉） ----------
+  await cdp.evaluate(openDropdown('排序方式'))
+  await sleep(150)
+  check('排序下拉为自定义菜单', await cdp.evaluate(`!!document.querySelector('[role="listbox"]')`))
+  await cdp.evaluate(clickOption('asc'))
   await sleep(900)
   const ascTitles = await cdp.evaluate(cardTitles)
   check('排序：最早在前', /Yesterday/i.test(ascTitles[0]), JSON.stringify(ascTitles.slice(0, 2)))
-  await cdp.evaluate(`(() => { const s = document.querySelector('select[title="排序方式"]'); s.value = 'desc'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+  await cdp.evaluate(openDropdown('排序方式'))
+  await sleep(150)
+  await cdp.evaluate(clickOption('desc'))
   await sleep(900)
 
-  // ---------- 时间范围 ----------
-  await cdp.evaluate(`(() => { const s = document.querySelector('select[title="时间范围"]'); s.value = 'today'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+  // ---------- 时间范围（自绘下拉） ----------
+  await cdp.evaluate(openDropdown('时间范围'))
+  await sleep(150)
+  await cdp.evaluate(clickOption('today'))
   await sleep(900)
   const todayCount = (await cdp.evaluate(cardTitles)).length
   check('时间范围筛选生效', todayCount > 0 && todayCount < data.unreadCount, `today=${todayCount} all=${data.unreadCount}`)
-  await cdp.evaluate(`(() => { const s = document.querySelector('select[title="时间范围"]'); s.value = 'all'; s.dispatchEvent(new Event('change', { bubbles: true })); return true })()`)
+  await cdp.evaluate(openDropdown('时间范围'))
+  await sleep(150)
+  await cdp.evaluate(clickOption('all'))
   await sleep(900)
 
   // ---------- 收藏 ----------
@@ -311,6 +379,17 @@ async function main() {
   ))
   check('设置面板给出并发建议', await cdp.evaluate(`/建议值 \\d+/.test(document.body.textContent)`))
 
+  const darkInputBg = await cdp.evaluate(`(() => {
+    const root = document.documentElement;
+    const wasDark = root.classList.contains('dark');
+    root.classList.add('dark');
+    const input = document.querySelector('.input-field');
+    const bg = input ? getComputedStyle(input).backgroundColor : '';
+    if (!wasDark) root.classList.remove('dark');
+    return bg;
+  })()`)
+  check('设置输入框适配深色模式', darkInputBg === 'rgb(17, 24, 39)', darkInputBg)
+
   await cdp.waitFor(
     `(() => { const b = Array.from(document.querySelectorAll('button')).find(x => x.textContent.trim() === '保存'); return !!b && !b.disabled; })()`,
     '保存按钮就绪'
@@ -335,6 +414,13 @@ async function main() {
   await cdp.evaluate(`(() => { const el = document.querySelector('aside input[type=checkbox]'); if (!el) return false; el.click(); return true })()`)
   await sleep(400)
   check('勾选后计数变化', await cdp.evaluate(`document.body.textContent.includes('已选 1 个订阅')`))
+  await cdp.evaluate(openDropdown('移动到分组'))
+  await sleep(150)
+  check('批量移动下拉为自定义菜单', await cdp.evaluate(`!!document.querySelector('[role="listbox"]')`))
+  check('批量移动下拉列出自定义分组', await cdp.evaluate(`['Tech','News','未分组'].every(t => document.querySelector('[role="listbox"]').textContent.includes(t))`))
+  await cdp.evaluate(openDropdown('移动到分组'))
+  await sleep(150)
+  check('再次点击触发器关闭下拉菜单', await cdp.evaluate(`!document.querySelector('[role="listbox"]')`))
   await cdp.evaluate(clickByText('退出多选'))
   await sleep(400)
   check('退出多选隐藏操作栏', await cdp.evaluate(`!document.body.textContent.includes('已选 1 个订阅')`))

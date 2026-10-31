@@ -97,6 +97,22 @@ await shot('settings')
 await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
 await sleep(500)
 
+// 自绘下拉菜单（亮色 / 暗色）
+await evaluate(`document.documentElement.classList.remove('dark'), localStorage.setItem('rss_theme','light'), true`)
+await sleep(500)
+await evaluate(`(() => { const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title')||'') === '排序方式'); el && el.click(); return true })()`)
+await sleep(600)
+await shot('dropdown-light')
+await evaluate(`(() => { const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title')||'') === '排序方式'); el && el.click(); return true })()`)
+await sleep(400)
+await evaluate(`document.documentElement.classList.add('dark'), localStorage.setItem('rss_theme','dark'), true`)
+await sleep(500)
+await evaluate(`(() => { const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title')||'') === '时间范围'); el && el.click(); return true })()`)
+await sleep(600)
+await shot('dropdown-dark')
+await evaluate(`(() => { const el = Array.from(document.querySelectorAll('button')).find(b => (b.getAttribute('title')||'') === '时间范围'); el && el.click(); return true })()`)
+await sleep(400)
+
 // 移动端宽度
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
 await sleep(1200)
@@ -110,6 +126,24 @@ await evaluate(`(() => {
 })()`)
 await sleep(900)
 await shot('mobile-sidebar')
+await send('Emulation.clearDeviceMetricsOverride')
+await sleep(500)
+
+// 桌面端侧边栏订阅搜索
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+await sleep(900)
+const setSidebarSearch = value => `(() => {
+  const el = document.querySelector('aside input[aria-label="搜索订阅源"]');
+  if (!el) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(el, ${JSON.stringify(value)});
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`
+await evaluate(setSidebarSearch('blog'))
+await sleep(700)
+await shot('sidebar-search')
+await evaluate(setSidebarSearch(''))
 await send('Emulation.clearDeviceMetricsOverride')
 
 ws.close()

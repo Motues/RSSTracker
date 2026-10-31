@@ -121,7 +121,7 @@
 ```
 frontend/src/
 ├── components/          # 展示组件
-│   ├── Sidebar.vue            # 分组树 + 订阅列表 + 拖拽排序 + 多选入口
+│   ├── Sidebar.vue            # 分组树 + 订阅搜索 + 订阅列表 + 拖拽排序 + 多选入口
 │   ├── FeedRow.vue            # 单个订阅行（可拖拽、可勾选）
 │   ├── BatchBar.vue           # 批量操作栏
 │   ├── AppHeader.vue          # 标题、搜索、筛选、排序、视图、主题
@@ -131,6 +131,7 @@ frontend/src/
 │   ├── SkeletonList.vue
 │   ├── AppToast.vue           # 全局提示与确认弹窗
 │   ├── BaseModal.vue          # 弹窗基础组件
+│   ├── BaseDropdown.vue       # 自绘下拉菜单（替代原生 select，Teleport 防裁切）
 │   ├── AddFeedModal.vue / EditFeedModal.vue / FolderPromptModal.vue
 │   ├── StatusPanel.vue        # 抓取状态与诊断面板
 │   └── SettingsModal.vue      # 运行时设置（保留策略 / 并发 / 抓取间隔 / 服务器检测）
@@ -157,6 +158,12 @@ frontend/src/
 - 侧边栏计数由 `Dashboard.vue` 每 30 秒轮询 `GET /api/feeds` + `GET /api/folders` 同步（`document.hidden` 时暂停），
   只更新计数、不重载文章列表，避免打断阅读；分组未读数直接由订阅未读数求和，阅读/标记已读后立即生效
 - 订阅行固定 32px 高，编辑/删除按钮用 `invisible → group-hover:visible` 常驻占位，hover 不改变行高与标题宽度
+- 侧边栏订阅搜索在客户端过滤 `display_title` / `custom_title` / `title` / `url`，不额外请求后端；
+  搜索期间自动展开命中分组并禁用拖拽，避免在过滤结果里重排出错
+- 下拉菜单统一走 `BaseDropdown.vue`：菜单 Teleport 到 `body` 并用 `fixed` 定位，避免被 header / 侧边栏滚动容器裁切；
+  Esc 只关闭菜单、不连带关闭外层弹窗
+- 深色样式不要写成 `:global(.dark) .foo`：Vue scoped 转换会丢掉 `.foo`，只把规则落到 `<html>` 上；
+  直接写 `.dark .foo` 即可（输入框深色适配就依赖这一点）
 
 ## 时序图
 

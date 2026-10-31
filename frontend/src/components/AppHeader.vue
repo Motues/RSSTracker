@@ -62,21 +62,19 @@
         <span class="hidden sm:inline">收藏</span>
       </button>
 
-      <select :value="sortOrder" @change="emit('set-sort', $event.target.value)"
-              class="shrink-0 text-xs px-2 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200"
-              title="排序方式">
-        <option value="desc">最新在前</option>
-        <option value="asc">最早在前</option>
-      </select>
+      <BaseDropdown class="shrink-0"
+                    :model-value="sortOrder"
+                    :options="sortOptions"
+                    size="xs"
+                    title="排序方式"
+                    @update:modelValue="emit('set-sort', $event)" />
 
-      <select :value="timeRange" @change="emit('set-range', $event.target.value)"
-              class="shrink-0 text-xs px-2 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200"
-              title="时间范围">
-        <option value="all">全部时间</option>
-        <option value="today">今天</option>
-        <option value="3d">近 3 天</option>
-        <option value="7d">近 7 天</option>
-      </select>
+      <BaseDropdown class="shrink-0"
+                    :model-value="timeRange"
+                    :options="rangeOptions"
+                    size="xs"
+                    title="时间范围"
+                    @update:modelValue="emit('set-range', $event)" />
 
       <div class="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-0.5 shrink-0">
         <button v-for="option in viewOptions" :key="option.value"
@@ -109,6 +107,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useTheme } from '../composables/useTheme'
+import BaseDropdown from './BaseDropdown.vue'
 
 defineProps({
   title: { type: String, default: '全部文章' },
@@ -145,6 +144,18 @@ const viewOptions = [
   { value: 'title', label: '标题视图', icon: 'ph-text-align-left' },
 ]
 
+const sortOptions = [
+  { value: 'desc', label: '最新在前' },
+  { value: 'asc', label: '最早在前' },
+]
+
+const rangeOptions = [
+  { value: 'all', label: '全部时间' },
+  { value: 'today', label: '今天' },
+  { value: '3d', label: '近 3 天' },
+  { value: '7d', label: '近 7 天' },
+]
+
 const chipClass = active =>
   `px-2 py-1 text-xs rounded-md transition ${active ? 'bg-white dark:bg-gray-700 shadow text-blue-600 dark:text-blue-300 font-medium' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`
 
@@ -169,11 +180,11 @@ defineExpose({
   opacity: 0.5;
 }
 
-:global(.dark) .hbtn {
+.dark .hbtn {
   color: rgb(209 213 219);
 }
 
-:global(.dark) .hbtn:hover {
+.dark .hbtn:hover {
   background-color: rgb(255 255 255 / 0.1);
 }
 </style>

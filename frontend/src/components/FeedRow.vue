@@ -1,6 +1,7 @@
 <template>
-  <div :draggable="!selecting"
+  <div :draggable="!selecting && !dragDisabled"
        :class="rowClass"
+       :data-feed-id="feed.id"
        @click="onClick"
        @dragstart="emit('dragstart', feed.id)"
        @dragend="emit('dragend')"
@@ -38,6 +39,7 @@ const props = defineProps({
   feed: { type: Object, required: true },
   active: { type: Boolean, default: false },
   selecting: { type: Boolean, default: false },
+  dragDisabled: { type: Boolean, default: false },
   checked: { type: Boolean, default: false },
   dragging: { type: Boolean, default: false },
   dropIndicator: { type: String, default: '' },

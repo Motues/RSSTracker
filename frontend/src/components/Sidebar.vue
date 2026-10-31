@@ -6,7 +6,7 @@
     <!-- 顶部：标题与操作 -->
     <div class="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-1">
       <span class="font-bold text-gray-700 dark:text-gray-200 text-sm">
-        订阅 <span class="text-gray-400 font-normal">({{ feeds.length }})</span>
+        订阅 <span class="text-gray-400 font-normal">({{ feedCountLabel }})</span>
       </span>
       <div class="flex items-center gap-0.5">
         <button class="icon-btn text-blue-600 dark:text-blue-400" title="添加订阅" @click="emit('add-feed')">
@@ -29,6 +29,23 @@
     </div>
 
     <input ref="opmlInput" type="file" accept=".opml,.xml" class="hidden" @change="onOpmlSelected">
+
+    <!-- 订阅源搜索：按显示昵称 / 原标题 / 网址过滤 -->
+    <div v-if="feeds.length > 0" class="px-2 pt-2 pb-1">
+      <div class="relative">
+        <i class="ph ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+        <input v-model="feedQuery" type="text" inputmode="search" aria-label="搜索订阅源"
+               placeholder="搜索订阅（昵称 / 网址）"
+               class="w-full pl-7 pr-7 py-1.5 text-xs rounded-md border border-gray-300 dark:border-gray-600
+                      bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 placeholder-gray-400
+                      focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <button v-if="feedQuery" title="清空订阅搜索"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                @click="feedQuery = ''">
+          <i class="ph ph-x text-sm"></i>
+        </button>
+      </div>
+    </div>
 
     <!-- 列表 -->
     <div class="flex-1 min-h-0 overflow-y-auto p-2">
@@ -57,9 +74,15 @@
       <div v-if="feeds.length === 0" class="text-center text-gray-400 text-sm mt-4 px-2">
         还没有订阅源，点击右上角 + 添加
       </div>
+      <div v-else-if="searching && filteredFeeds.length === 0" class="text-center text-gray-400 text-sm mt-4 px-2">
+        <p class="break-words">没有匹配「{{ feedQuery.trim() }}」的订阅</p>
+        <button class="mt-2 text-xs text-blue-600 dark:text-blue-400 hover:underline" @click="feedQuery = ''">
+          清空搜索
+        </button>
+      </div>
 
       <!-- 分组 -->
-      <div v-for="folder in folders" :key="folder.id" class="mb-1">
+      <div v-for="folder in visibleFolders" :key="folder.id" class="mb-1">
         <div class="group flex items-center gap-1 px-2 py-1.5 rounded-md cursor-pointer transition-colors"
              :class="[
                selectedFolderId === folder.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200',
@@ -94,6 +117,7 @@
                    :feed="feed"
                    :active="selectedFeedId === feed.id"
                    :selecting="selectMode"
+                   :drag-disabled="searching"
                    :checked="selectedIds.includes(feed.id)"
                    :dragging="dragFeedId === feed.id"
                    :drop-indicator="indicatorFor(feed.id)"
@@ -109,7 +133,7 @@
       </div>
 
       <!-- 未分组 -->
-      <div v-if="grouped.ungrouped.length > 0 || folders.length > 0" class="mb-1">
+      <div v-if="grouped.ungrouped.length > 0 || (!searching && folders.length > 0)" class="mb-1">
         <div class="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-gray-500 dark:text-gray-400"
              :class="dragOver.type === 'ungrouped' ? 'ring-2 ring-blue-400' : ''"
              @dragover.prevent="onUngroupedDragOver"
@@ -123,6 +147,7 @@
                    :feed="feed"
                    :active="selectedFeedId === feed.id"
                    :selecting="selectMode"
+                   :drag-disabled="searching"
                    :checked="selectedIds.includes(feed.id)"
                    :dragging="dragFeedId === feed.id"
                    :drop-indicator="indicatorFor(feed.id)"
@@ -141,9 +166,9 @@
     <!-- 多选操作栏 -->
     <BatchBar v-if="selectMode"
               :selected-count="selectedIds.length"
-              :all-selected="selectedIds.length === feeds.length && feeds.length > 0"
+              :all-selected="filteredFeeds.length > 0 && filteredFeeds.every(feed => selectedIds.includes(feed.id))"
               :folders="folders"
-              @select-all="emit('select-all-feeds')"
+              @select-all="emit('select-all-feeds', filteredFeeds.map(feed => feed.id))"
               @clear="emit('toggle-select-mode')"
               @action="emit('batch', $event)" />
 
@@ -189,14 +214,34 @@ const badgeIdle = 'text-xs px-1.5 rounded-full min-w-[1.2rem] text-center bg-blu
 const collapsed = ref(new Set())
 const dragFeedId = ref(null)
 const dragOver = reactive({ type: '', id: null, position: '' })
+const feedQuery = ref('')
 
 const isAllActive = computed(() => props.selectedFeedId === null && props.selectedFolderId === null && !props.starredOnly)
 const isStarredActive = computed(() => props.starredOnly)
 
+// 订阅源搜索：同时匹配显示昵称、原标题与订阅链接
+const normalizedQuery = computed(() => feedQuery.value.trim().toLowerCase())
+const searching = computed(() => normalizedQuery.value.length > 0)
+
+const matchesQuery = feed => {
+  if (!searching.value) return true
+  const haystack = [feed.display_title, feed.custom_title, feed.title, feed.url]
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase()
+  return haystack.includes(normalizedQuery.value)
+}
+
+const filteredFeeds = computed(() => props.feeds.filter(matchesQuery))
+
+const feedCountLabel = computed(() =>
+  searching.value ? `${filteredFeeds.value.length}/${props.feeds.length}` : String(props.feeds.length)
+)
+
 const grouped = computed(() => {
   const map = new Map(props.folders.map(folder => [folder.id, []]))
   const ungrouped = []
-  props.feeds.forEach(feed => {
+  filteredFeeds.value.forEach(feed => {
     if (feed.folder_id && map.has(feed.folder_id)) {
       map.get(feed.folder_id).push(feed)
     } else {
@@ -206,7 +251,14 @@ const grouped = computed(() => {
   return { map, ungrouped }
 })
 
-const isCollapsed = id => collapsed.value.has(id)
+// 搜索时只显示命中的分组；未搜索时保持原有全部分组
+const visibleFolders = computed(() => {
+  if (!searching.value) return props.folders
+  return props.folders.filter(folder => (grouped.value.map.get(folder.id) || []).length > 0)
+})
+
+// 搜索时自动展开命中的分组，避免结果藏在折叠分组里
+const isCollapsed = id => !searching.value && collapsed.value.has(id)
 
 // 分组未读数直接由订阅计算，阅读/标记已读后无需等接口刷新就能立即同步
 const folderUnread = id =>
@@ -314,7 +366,7 @@ const onUngroupedDrop = () => onFolderDrop(null)
   background-color: rgb(0 0 0 / 0.06);
 }
 
-:global(.dark) .icon-btn:hover {
+.dark .icon-btn:hover {
   background-color: rgb(255 255 255 / 0.1);
 }
 </style>

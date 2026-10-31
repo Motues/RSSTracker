@@ -762,8 +762,19 @@ const toggleSelected = id => {
   else selectedIds.value.push(id)
 }
 
-const selectAllFeeds = () => {
-  selectedIds.value = selectedIds.value.length === feeds.value.length ? [] : feeds.value.map(feed => feed.id)
+// 侧边栏搜索时「全选」只作用于当前过滤出的订阅，隐藏项保持原有选择
+const selectAllFeeds = ids => {
+  const targets = Array.isArray(ids) ? ids : feeds.value.map(feed => feed.id)
+  if (!targets.length) return
+  const allSelected = targets.every(id => selectedIds.value.includes(id))
+  if (allSelected) {
+    const remove = new Set(targets)
+    selectedIds.value = selectedIds.value.filter(id => !remove.has(id))
+  } else {
+    const next = new Set(selectedIds.value)
+    targets.forEach(id => next.add(id))
+    selectedIds.value = Array.from(next)
+  }
 }
 
 const runBatch = async ({ action, move_to }) => {
