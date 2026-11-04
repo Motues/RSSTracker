@@ -90,7 +90,7 @@
                      :starred-only="prefs.starredOnly"
                      :time-range="prefs.timeRange"
                      :page="prefs.page"
-                     :total-pages="totalPages"
+                     :has-more="hasMore"
                      :total="total"
                      :limit="GROUPED_LIMIT"
                      :selected-id="selectedArticle ? selectedArticle.id : null"
@@ -160,7 +160,7 @@ const feeds = ref([])
 const folders = ref([])
 const articles = ref([])
 const total = ref(0)
-const totalPages = ref(1)
+const hasMore = ref(false)
 const articlesLoading = ref(false)
 const refreshing = ref(false)
 const sidebarOpen = ref(false)
@@ -291,6 +291,9 @@ const onVisibilityChange = () => {
   if (!document.hidden) syncSidebar()
 }
 
+// 第 page 页用哪个游标请求：第 1 页没有游标，其余页取上一页末尾记录的游标
+const cursorForPage = page => (page > 1 ? prefs.pageCursors[page - 1] || '' : '')
+
 const queryParams = () => {
   const params = {
     page: prefs.page,
@@ -299,6 +302,8 @@ const queryParams = () => {
     sort: prefs.sortOrder,
     range: prefs.timeRange,
   }
+  const cursor = cursorForPage(prefs.page)
+  if (cursor) params.cursor = cursor
   if (prefs.keyword) params.q = prefs.keyword
   if (prefs.starredOnly) params.starred = 'true'
   if (prefs.selectedFeedId) params.feed_id = prefs.selectedFeedId
@@ -308,16 +313,31 @@ const queryParams = () => {
 }
 
 const loadArticles = async () => {
+  // 游标丢失（本地缓存被清空、或页码是从旧版本缓存恢复的）时回到第一页
+  if (!prefs.grouped && prefs.page > 1 && !cursorForPage(prefs.page)) {
+    prefs.page = 1
+  }
   articlesLoading.value = true
   try {
     const res = await articlesApi.list(queryParams())
     if (res.data.code === 200) {
-      articles.value = res.data.data.articles || []
-      total.value = res.data.data.total_articles || 0
-      totalPages.value = res.data.data.total_pages || 1
-      if (!prefs.grouped && prefs.page > totalPages.value) {
-        prefs.page = totalPages.value
-        return loadArticles()
+      const data = res.data.data || {}
+      const list = data.articles || []
+      // 页码是从本地缓存恢复的，而数据可能已经变了（清理、删源、全部读完），
+      // 此时游标指向的位置已经不存在。回到第一页，改 prefs.page 会触发 watch 重新加载。
+      if (!prefs.grouped && prefs.page > 1 && list.length === 0) {
+        prefs.page = 1
+        prefs.pageCursors = []
+        return
+      }
+      articles.value = list
+      total.value = data.total_articles || 0
+      if (!prefs.grouped) {
+        // 记录"下一页"的游标并丢弃更后面的旧游标，翻页时只依赖游标、不再用 offset
+        const cursors = prefs.pageCursors.slice(0, prefs.page)
+        cursors[prefs.page] = data.next_cursor || ''
+        prefs.pageCursors = cursors
+        hasMore.value = !!data.next_cursor
       }
       selectedIndex.value = articles.value.length ? 0 : -1
       await nextTick()
@@ -365,7 +385,11 @@ const filterSignature = computed(() =>
 )
 
 watch([filterSignature, () => prefs.page], ([signature], [previous]) => {
-  if (signature !== previous) prefs.page = 1
+  if (signature !== previous) {
+    prefs.page = 1
+    // 筛选条件变了，旧游标链失效，必须从头开始
+    prefs.pageCursors = []
+  }
   loadArticles()
 })
 
@@ -411,7 +435,9 @@ const toggleGrouped = () => { prefs.grouped = !prefs.grouped }
 const toggleStarredOnly = () => { prefs.starredOnly = !prefs.starredOnly }
 
 const changePage = page => {
-  if (page < 1 || page > totalPages.value) return
+  if (page < 1 || page === prefs.page) return
+  // 只能向后翻到已经拿到游标的页；没有游标说明已经到底了
+  if (page > prefs.page && !cursorForPage(page)) return
   prefs.page = page
   nextTick(() => {
     if (containerRef.value) containerRef.value.scrollTop = 0
@@ -484,6 +510,7 @@ const markAllRead = async () => {
     delete params.page
     delete params.size
     delete params.group
+    delete params.cursor
     const res = await articlesApi.markAllRead(params)
     toast.success(res.data.message || '已标记为已读')
     articles.value.forEach(article => { article.is_read = true })

@@ -46,16 +46,16 @@
                    @toggle-read="emit('toggle-read', $event)" />
     </div>
 
-    <!-- 分页 -->
-    <div v-if="!grouped && totalPages > 0" class="flex justify-center mt-6 mb-10 pb-10 md:pb-0">
+    <!-- 分页：游标分页下页码只是"翻了几次"的计数，用 hasMore 判断有没有下一页 -->
+    <div v-if="!grouped && (page > 1 || hasMore)" class="flex justify-center mt-6 mb-10 pb-10 md:pb-0">
       <div class="flex items-center gap-2">
         <button @click="emit('change-page', page - 1)" :disabled="page <= 1"
                 class="px-3 py-1 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600
                        disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700">
           上一页
         </button>
-        <span class="px-2 text-sm text-gray-600 dark:text-gray-300">{{ page }} / {{ totalPages }}</span>
-        <button @click="emit('change-page', page + 1)" :disabled="page >= totalPages"
+        <span class="px-2 text-sm text-gray-600 dark:text-gray-300">第 {{ page }} 页</span>
+        <button @click="emit('change-page', page + 1)" :disabled="!hasMore"
                 class="px-3 py-1 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600
                        disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700">
           下一页
@@ -80,7 +80,7 @@ const props = defineProps({
   starredOnly: { type: Boolean, default: false },
   timeRange: { type: String, default: 'all' },
   page: { type: Number, default: 1 },
-  totalPages: { type: Number, default: 1 },
+  hasMore: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
   selectedId: { type: Number, default: null },
   limit: { type: Number, default: 300 },
