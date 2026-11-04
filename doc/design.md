@@ -49,8 +49,9 @@
   ```json
   { "code": 401, "message": "Invalid token" }
   ```
-* 分页参数：`page`（从 1 开始）、`size`（默认 10，上限 500）；`total_pages` 向上取整，
-  总数非 0 时不会出现空白页
+* 分页参数：`size`（默认 10，上限 500）；翻页用游标 `cursor`（上一页返回的 `next_cursor`，原样回传），
+  `page` 仅作为不带游标时的 offset 兜底；`total_pages` 向上取整，总数非 0 时不会出现空白页
+* 排序键固定为 `pub_date` + `id`：`id` 兜底保证同一时间发布的文章顺序稳定，游标也按这组键定位
 
 ## 表结构设计
 
