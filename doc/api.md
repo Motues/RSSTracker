@@ -295,7 +295,8 @@
 | `range` | `all` / `today` / `3d` / `7d` / `30d`，按发布时间过滤 | `all` |
 | `sort` | `desc`（最新在前）/ `asc` | `desc` |
 | `group` | `feed` 时按 `feed_id` 排序，便于前端按源分节 | - |
-| `page` | 页码，从 1 开始 | `1` |
+| `page` | 页码，从 1 开始；仅在**不带** `cursor` 时用于 offset 分页 | `1` |
+| `cursor` | 游标分页：上一页返回的 `next_cursor`，原样回传即可。带了 `cursor` 就忽略 `page` | - |
 | `size` | 每页数量，上限 500 | `10` |
 
 ```json
@@ -306,6 +307,7 @@
     "total_pages": 4,
     "current_page": 1,
     "page_size": 10,
+    "next_cursor": "MjAyNi0xMC0wMSAxMDowMDowMCswMDowMHwyMw",
     "articles": [
       {
         "id": 101,
@@ -327,6 +329,14 @@
 ```
 
 > `total_pages` 为向上取整，`total_articles` 为 0 时返回 1，保证前端分页控件不会出现空白页。
+>
+> **分页用 `cursor`，不要用 `page` 翻页。** 结果集在 `read_status=unread` 下会随阅读变化：
+> 读完第一页的 10 篇后，这 10 篇从集合里消失，`page=2` 的 offset 就会跳过原本的第 11~20 篇，
+> 后台抓到新文章时又会造成重复。`cursor` 记录的是上一页最后一条的 `(pub_date, id)`，
+> 翻页只取"排在它之后"的记录，因此边读边翻也不会漏条或重条。
+> 排序键固定为 `pub_date` + `id`（`id` 兜底，保证同一时间发布的文章顺序稳定）。
+> 游标是不透明字符串，原样回传即可；非法游标返回 400。
+> `next_cursor` 为空表示已经到底；`group=feed` 的分组视图不分页，始终为空。
 
 ### `PATCH /api/articles/:id/read` · `PATCH /api/articles/:id/unread`
 
