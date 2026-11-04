@@ -130,6 +130,16 @@ Check 'total_pages no off-by-one when 2/2' ($exact.json.data.total_pages -eq 1) 
 $size2 = Call -Method GET -Path '/api/articles?read_status=all&size=1' -Token $token
 Check 'total_pages is 2 when 2/1' ($size2.json.data.total_pages -eq 2) "pages=$($size2.json.data.total_pages)"
 
+# cursor (keyset) pagination: page 2 is located by the last row of page 1, not by offset
+$cursor1 = Call -Method GET -Path '/api/articles?read_status=all&size=1' -Token $token
+Check 'first page exposes next_cursor' ([string]$cursor1.json.data.next_cursor -ne '') "cursor=$($cursor1.json.data.next_cursor)"
+$cursor2 = Call -Method GET -Path ("/api/articles?read_status=all&size=1&cursor=" + [uri]::EscapeDataString([string]$cursor1.json.data.next_cursor)) -Token $token
+Check 'cursor page returns the next article' (@($cursor2.json.data.articles).Count -eq 1) "count=$(@($cursor2.json.data.articles).Count)"
+Check 'cursor page differs from the first page' ($cursor2.json.data.articles[0].id -ne $cursor1.json.data.articles[0].id) "id1=$($cursor1.json.data.articles[0].id) id2=$($cursor2.json.data.articles[0].id)"
+Check 'last page has empty next_cursor' ([string]$cursor2.json.data.next_cursor -eq '') "cursor=$($cursor2.json.data.next_cursor)"
+$badCursor = Call -Method GET -Path '/api/articles?cursor=not-a-valid-cursor' -Token $token
+Check 'invalid cursor returns 400' ($badCursor.status -eq 400) "status=$($badCursor.status)"
+
 $search = Call -Method GET -Path '/api/articles?read_status=all&q=zebra' -Token $token
 Check 'search by description token finds 1' ($search.json.data.total_articles -eq 1) "total=$($search.json.data.total_articles)"
 $searchTitle = Call -Method GET -Path '/api/articles?read_status=all&q=alpha' -Token $token
