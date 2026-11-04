@@ -14,6 +14,9 @@ const defaults = {
   grouped: false,        // 按订阅源分组展示
   pageSize: 10,
   page: 1,
+  // 游标分页：pageCursors[i] 是第 i+1 页末尾的游标（第 1 页没有游标）。
+  // 与 page 一起持久化，刷新后才能回到原来的页码。
+  pageCursors: [],
   selectedFeedId: null,
   selectedFolderId: null,
   keyword: '',
@@ -34,9 +37,14 @@ function loadPrefs() {
   const stored = readJson(PREFS_KEY, {})
   const merged = { ...defaults }
   Object.keys(defaults).forEach(key => {
-    if (stored[key] !== undefined && stored[key] !== null && typeof stored[key] === typeof defaults[key]) {
-      merged[key] = stored[key]
+    const value = stored[key]
+    if (value === undefined || value === null) return
+    // 数组字段（pageCursors）单独校验，避免旧版本/损坏的缓存把类型带歪
+    if (Array.isArray(defaults[key])) {
+      if (Array.isArray(value)) merged[key] = value
+      return
     }
+    if (typeof value === typeof defaults[key]) merged[key] = value
   })
   return merged
 }
@@ -89,6 +97,7 @@ export function useUiState() {
 
   const resetPaging = () => {
     prefs.page = 1
+    prefs.pageCursors = []
   }
 
   return { prefs, saveScroll, getScroll, resetPaging }
