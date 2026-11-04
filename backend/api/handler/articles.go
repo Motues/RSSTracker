@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"encoding/base64"
 	"net/http"
 	"rss-tracker-backend/internal/database"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +55,12 @@ func (h *Handler) articleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 			db = db.Where(`(title LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\')`, like, like)
 		}
 		if since, ok := rangeStart(timeRange); ok {
-			db = db.Where("pub_date >= ?", since)
+			// pub_date 在 SQLite 里存的是带时区的文本（如 2026-10-23 04:00:00+00:00）。
+			// 直接拿它和 Go 传进来的时间做比较会变成文本比较，等于拿"本地时区字面量"
+			// 跟"UTC 字面量"比大小，在 +08:00 下整体偏 8 小时（"今天"要到早上 8 点才有结果）。
+			// julianday() 按真实时刻换算，不受字面时区影响。
+			db = db.Where("julianday(pub_date) >= julianday(?)",
+				since.UTC().Format("2006-01-02 15:04:05"))
 		}
 		return db
 	}
@@ -76,6 +83,56 @@ func rangeStart(value string) (time.Time, bool) {
 	}
 }
 
+// 文章列表使用 keyset（游标）分页而不是 offset 分页。
+//
+// offset 分页在「仅未读」这类会随操作变化的集合上必然漂移：读完第一页的 10 篇后，
+// 这 10 篇会从结果集里消失，第二页的 offset=10 就跳过了原本的第 11~20 篇，
+// 后台抓取新增文章时又会造成重复。
+//
+// 游标记录上一页最后一条的 (pub_date, id)：翻页只取"排在它之后"的记录，
+// 新文章和刚被标记已读的文章都排在游标之前，因此既不会漏也不会重。
+// 游标对客户端不透明，直接回传即可。
+
+// encodeArticleCursor 把 (pub_date 原始文本, id) 编码成不透明游标。
+// 这里用数据库里实际存储的 pub_date 文本，避免 Go 的时间格式与 SQLite 文本格式不一致。
+func encodeArticleCursor(pubDate string, id uint) string {
+	raw := pubDate + "|" + strconv.FormatUint(uint64(id), 10)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// parseArticleCursor 解析游标；空游标返回 (has=false, ok=true) 表示第一页。
+func parseArticleCursor(raw string) (pubDate string, id uint, has bool, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", 0, false, true
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return "", 0, false, false
+	}
+	text := string(decoded)
+	sep := strings.LastIndex(text, "|")
+	if sep <= 0 || sep == len(text)-1 {
+		return "", 0, false, false
+	}
+	parsed, err := strconv.ParseUint(text[sep+1:], 10, 64)
+	if err != nil || parsed == 0 {
+		return "", 0, false, false
+	}
+	return text[:sep], uint(parsed), true, true
+}
+
+// articleCursor 为一条文章生成"下一页"游标
+func (h *Handler) articleCursor(a database.Article) string {
+	var pubDate string
+	if err := h.DB.Raw("SELECT CAST(pub_date AS TEXT) FROM articles WHERE id = ?", a.ID).
+		Row().Scan(&pubDate); err != nil || pubDate == "" {
+		// 极端情况（取完列表后这条被清理）退回到 Go 侧格式化，保证游标仍然可用
+		pubDate = a.PubDate.UTC().Format("2006-01-02 15:04:05.999999999-07:00")
+	}
+	return encodeArticleCursor(pubDate, a.ID)
+}
+
 func (h *Handler) GetArticles(c *gin.Context) {
 	page := queryInt(c, "page", 1)
 	if page < 1 {
@@ -94,6 +151,16 @@ func (h *Handler) GetArticles(c *gin.Context) {
 	}
 	groupByFeed := strings.EqualFold(c.Query("group"), "feed")
 
+	cursorPubDate, cursorID, hasCursor, ok := parseArticleCursor(c.Query("cursor"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "分页游标不合法"})
+		return
+	}
+	// 分组视图一次取完（前端固定 page=1、size=300），不做游标分页
+	if groupByFeed {
+		hasCursor = false
+	}
+
 	scope := h.articleScope(c)
 
 	var total int64
@@ -103,16 +170,42 @@ func (h *Handler) GetArticles(c *gin.Context) {
 	}
 
 	query := h.DB.Model(&database.Article{}).Scopes(scope)
+	if hasCursor {
+		op := "<"
+		if sortOrder == "asc" {
+			op = ">"
+		}
+		// 行值比较：先比 pub_date，相同再比 id，和 ORDER BY 的排序键完全一致
+		query = query.Where("(pub_date, id) "+op+" (?, ?)", cursorPubDate, cursorID)
+	}
+	// id 作为兜底排序键：pub_date 相同的文章在多次查询里顺序必须稳定，否则仍会重复/漏条
 	if groupByFeed {
-		query = query.Order("feed_id asc").Order("pub_date " + sortOrder)
+		query = query.Order("feed_id asc").Order("pub_date " + sortOrder).Order("id " + sortOrder)
 	} else {
-		query = query.Order("pub_date " + sortOrder)
+		query = query.Order("pub_date " + sortOrder).Order("id " + sortOrder)
+	}
+	// 多取一条，用来判断"后面还有没有"，避免总数正好是 size 整数倍时多出一页空白
+	fetchSize := size
+	if !groupByFeed {
+		fetchSize = size + 1
+	}
+	if hasCursor {
+		query = query.Limit(fetchSize)
+	} else {
+		// 兼容老的 offset 分页调用方（游标缺省时才走这里）
+		query = query.Offset((page - 1) * size).Limit(fetchSize)
 	}
 
 	var articles []database.Article
-	if err := query.Offset((page - 1) * size).Limit(size).Find(&articles).Error; err != nil {
+	if err := query.Find(&articles).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "查询文章失败"})
 		return
+	}
+
+	nextCursor := ""
+	if !groupByFeed && len(articles) > size {
+		articles = articles[:size]
+		nextCursor = h.articleCursor(articles[len(articles)-1])
 	}
 
 	items := h.decorateArticles(articles)
@@ -131,6 +224,7 @@ func (h *Handler) GetArticles(c *gin.Context) {
 			"current_page":   page,
 			"page_size":      size,
 			"total_pages":    totalPages,
+			"next_cursor":    nextCursor,
 		},
 	})
 }
