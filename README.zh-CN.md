@@ -1,0 +1,129 @@
+# RSSTracker
+
+[![Release](https://img.shields.io/github/v/release/Motues/RSSTracker)](https://github.com/Motues/RSSTracker/releases)
+[![Docker Pulls](https://img.shields.io/docker/pulls/motues/rsstracker)](https://hub.docker.com/r/motues/rsstracker)
+[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2Fmotues%2Frsstracker-2496ED)](https://github.com/Motues/RSSTracker/pkgs/container/rsstracker)
+
+**一个单二进制的个人自托管 RSS 订阅跟踪器。** 把订阅按分组整理好，用筛选和搜索快速浏览与处理文章，剩下的清理工作交给 RSSTracker 自动完成。所有数据都在一个 SQLite 文件里——不需要外部数据库、缓存服务，也不需要 Node.js 运行时。
+
+**简体中文** · [English](README.md)
+
+## 为什么选择 RSSTracker
+
+- **粘贴网址就能订阅。** 添加网站地址后会自动发现真正的 feed 地址，不用自己翻网页找 RSS 链接。
+- **分组与灵活管理。** 支持分组、拖拽排序与跨分组移动、侧边栏订阅搜索、自定义显示名称（不会被抓取覆盖），以及批量标记已读 / 刷新 / 移动分组 / 删除。OPML 导入导出保留分组。
+- **顺畅的文章处理。** 可按订阅源、分组、已读状态、收藏、关键词或时间范围筛选；收藏稍后读、标记已读 / 未读；支持卡片 / 紧凑 / 标题三种视图、按订阅源分组展示和键盘快捷键。
+- **抓取状态一目了然。** 诊断面板展示每个订阅的上次抓取时间、耗时、失败次数和错误详情；失效订阅会自动探测替代链接，可一键替换。
+- **自动清理不复活。** 定时清理旧文章（默认清理 30 天前已读的文章，未读与收藏默认保留），保留天数与范围可调整。清理过的文章会被记住，下次抓取不会重新变成未读。
+- **设置改完立即生效。** 保留策略、抓取并发数和抓取间隔都可以在设置面板中修改，存入数据库并在重启后保留；环境变量只是默认值。
+- **默认保护隐私。** 文章直接跳转到原网站阅读，外部链接不发送 Referer。
+- **每一块屏幕都好用。** 支持亮色 / 暗色 / 跟随系统主题、移动端抽屉侧边栏，界面偏好与滚动位置本地记忆，操作反馈统一使用 Toast。
+- **部署简单。** 一个 Go 二进制、一个 SQLite 数据库、多架构 Docker 镜像，以及 Linux / Windows 原生压缩包。
+
+## 快速开始
+
+### Docker Compose（推荐）
+
+```bash
+git clone https://github.com/Motues/RSSTracker.git
+cd RSSTracker
+# 先在 docker-compose.yml 中设置 RSS_USER、RSS_PASS 和 JWT_SECRET
+docker compose up -d
+```
+
+打开 <http://localhost:14080>，用你设置的账号密码登录。
+
+### Docker
+
+```bash
+docker run -d --name rsstracker \
+  --restart unless-stopped \
+  -p 14080:14080 \
+  -v rsstracker-data:/data \
+  -e RSS_USER=admin \
+  -e RSS_PASS='change-me-please' \
+  -e JWT_SECRET='change-me-too' \
+  motues/rsstracker:latest
+```
+
+镜像支持 `linux/amd64` 和 `linux/arm64`，同时发布在 Docker Hub 的 `motues/rsstracker` 和 GitHub Container Registry 的 `ghcr.io/motues/rsstracker`。数据保存在 `/data` 卷中，进程以 uid/gid `10001` 运行。
+
+### 原生二进制（Linux 与 Windows）
+
+每个版本都会在 [GitHub Releases](https://github.com/Motues/RSSTracker/releases) 附上自包含压缩包，前端产物已一并打包，运行时不需要 Node.js 或 Docker。
+
+| 文件 | 平台 |
+|---|---|
+| `RSS-Tracker-linux-amd64.tar.gz` | Linux x86-64 |
+| `RSS-Tracker-linux-arm64.tar.gz` | Linux ARM64 |
+| `RSS-Tracker-windows-amd64.zip` | Windows x86-64 |
+| `RSS-Tracker-windows-arm64.zip` | Windows ARM64 |
+
+```bash
+mkdir rsstracker && tar -xzf RSS-Tracker-linux-amd64.tar.gz -C rsstracker
+cd rsstracker
+RSS_USER=admin RSS_PASS='change-me-please' JWT_SECRET='change-me-too' ./rss-tracker
+```
+
+```powershell
+Expand-Archive .\RSS-Tracker-windows-amd64.zip -DestinationPath rsstracker
+cd rsstracker
+$env:RSS_USER = "admin"
+$env:RSS_PASS = "change-me-please"
+$env:JWT_SECRET = "change-me-too"
+.\rss-tracker.exe
+```
+
+可以用 `SHA256SUMS` 校验下载文件（`sha256sum --check SHA256SUMS`）。
+
+### 从源码构建
+
+环境要求：Go 1.25+、Node.js 18+、pnpm。
+
+```bash
+cd frontend
+pnpm install
+pnpm build
+
+cd ../backend
+go build -o rss-tracker .
+./rss-tracker
+```
+
+前端构建产物会输出到 `backend/dist`，后端会自动托管。
+
+## 配置
+
+通过环境变量或 `backend/.env` 配置：
+
+| 变量 | 说明 | 默认值 |
+|---|---|---|
+| `RSS_USER` | 管理员用户名 | `admin` |
+| `RSS_PASS` | 管理员密码 | `password` |
+| `JWT_SECRET` | 登录 Token 签名密钥 | `default-secret-key` |
+| `DB_PATH` | SQLite 数据库路径 | `./data/rss.db` |
+| `STATIC_PATH` | 前端静态文件目录 | `./dist` |
+| `FETCH_INTERVAL` | 定时抓取间隔，例如 `8h`、`30m` | `8h` |
+| `FETCH_CONCURRENCY` | 并发抓取的订阅数（1–32） | `4` |
+| `ARTICLE_RETENTION_DAYS` | 历史文章保留天数，`0` 表示不自动清理 | `30` |
+
+抓取间隔、并发数和保留策略也可以在设置面板中修改；界面里改过的值会存入数据库，并优先于环境变量默认值。
+
+暴露到公网前请务必修改默认账号密码和 `JWT_SECRET`，需要时放在 HTTPS 反向代理之后。
+
+## 文档
+
+- [API 文档](doc/api.md)
+- [设计文档](doc/design.md)
+- [后端说明](doc/backend.md)
+
+## 发布
+
+推送 `v*` 标签会触发发布工作流：前端只构建一次，打包各平台原生压缩包，把多架构 Docker 镜像同步推送到 Docker Hub 和 GHCR，确认二进制与镜像都完成后才创建 GitHub Release，并附上压缩包与 `SHA256SUMS`。
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+维护者需要在仓库 Secrets 中配置 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN` 用于 Docker Hub；GHCR 使用内置的 `GITHUB_TOKEN`。工作流也可以在 Actions 页面手动触发。
