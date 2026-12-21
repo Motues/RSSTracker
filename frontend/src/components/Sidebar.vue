@@ -1,11 +1,11 @@
 <template>
-  <aside :class="['w-64 shrink-0 bg-gray-50 dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col z-30 sidebar-transition h-full safe-bottom',
+  <aside :class="['w-64 shrink-0 bg-gray-50 dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 flex flex-col z-30 sidebar-transition h-full safe-bottom',
                   'absolute left-0 md:static',
                   open ? 'translate-x-0' : '-translate-x-full md:translate-x-0']">
 
     <!-- 顶部：标题与操作 -->
-    <div class="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-1">
-      <span class="font-bold text-gray-700 dark:text-gray-200 text-sm">
+    <div class="p-3 border-b border-gray-200 dark:border-neutral-800 flex items-center justify-between gap-1">
+      <span class="font-bold text-gray-700 dark:text-neutral-200 text-sm">
         订阅 <span class="text-gray-400 font-normal">({{ feedCountLabel }})</span>
       </span>
       <div class="flex items-center gap-0.5">
@@ -21,7 +21,7 @@
         <button class="icon-btn text-orange-600 dark:text-orange-400" title="导入 OPML" @click="$refs.opmlInput.click()">
           <i class="ph ph-upload-simple text-lg"></i>
         </button>
-        <button class="icon-btn" :class="selectMode ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'"
+        <button class="icon-btn" :class="selectMode ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-neutral-400'"
                 :title="selectMode ? '退出多选' : '批量管理订阅'" @click="emit('toggle-select-mode')">
           <i class="ph ph-check-square text-lg"></i>
         </button>
@@ -36,11 +36,11 @@
         <i class="ph ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
         <input v-model="feedQuery" type="text" inputmode="search" aria-label="搜索订阅源"
                placeholder="搜索订阅（昵称 / 网址）"
-               class="w-full pl-7 pr-7 py-1.5 text-xs rounded-md border border-gray-300 dark:border-gray-600
-                      bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 placeholder-gray-400
+               class="w-full pl-7 pr-7 py-1.5 text-xs rounded-md border border-gray-300 dark:border-neutral-700
+                      bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 placeholder-gray-400
                       focus:outline-none focus:ring-2 focus:ring-blue-500">
         <button v-if="feedQuery" title="清空订阅搜索"
-                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-neutral-200"
                 @click="feedQuery = ''">
           <i class="ph ph-x text-sm"></i>
         </button>
@@ -69,7 +69,7 @@
         </span>
       </button>
 
-      <hr class="border-t border-gray-300 dark:border-gray-600 my-2 mx-1">
+      <hr class="border-t border-gray-300 dark:border-neutral-700 my-2 mx-1">
 
       <div v-if="feeds.length === 0" class="text-center text-gray-400 text-sm mt-4 px-2">
         还没有订阅源，点击右上角 + 添加
@@ -85,7 +85,7 @@
       <div v-for="folder in visibleFolders" :key="folder.id" class="mb-1">
         <div class="group flex items-center gap-1 px-2 py-1.5 rounded-md cursor-pointer transition-colors"
              :class="[
-               selectedFolderId === folder.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200',
+               selectedFolderId === folder.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 dark:hover:bg-neutral-800 text-gray-700 dark:text-neutral-200',
                dragOver.type === 'folder' && dragOver.id === folder.id ? 'ring-2 ring-blue-400' : '',
              ]"
              @click="emit('select-folder', folder.id)"
@@ -96,6 +96,17 @@
           </button>
           <span class="truncate flex-1 text-sm font-medium">{{ folder.name }}</span>
           <span v-if="folderUnread(folder.id) > 0" :class="selectedFolderId === folder.id ? badgeActive : badgeIdle">{{ folderUnread(folder.id) }}</span>
+          <!-- 移动端没有 hover，直接显示重命名/删除 -->
+          <div class="flex md:hidden items-center shrink-0">
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
+                    title="重命名分组" aria-label="重命名分组" @click.stop="emit('rename-folder', folder)">
+              <i class="ph ph-pencil-simple text-sm"></i>
+            </button>
+            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
+                    title="删除分组" aria-label="删除分组" @click.stop="emit('delete-folder', folder)">
+              <i class="ph ph-trash text-sm"></i>
+            </button>
+          </div>
           <div class="hidden md:group-hover:flex items-center shrink-0">
             <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="上移" @click.stop="emit('move-folder', { id: folder.id, direction: -1 })">
               <i class="ph ph-arrow-up text-sm"></i>
@@ -134,7 +145,7 @@
 
       <!-- 未分组 -->
       <div v-if="grouped.ungrouped.length > 0 || (!searching && folders.length > 0)" class="mb-1">
-        <div class="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-gray-500 dark:text-gray-400"
+        <div class="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-gray-500 dark:text-neutral-400"
              :class="dragOver.type === 'ungrouped' ? 'ring-2 ring-blue-400' : ''"
              @dragover.prevent="onUngroupedDragOver"
              @drop.prevent="onUngroupedDrop">
@@ -172,7 +183,7 @@
               @clear="emit('toggle-select-mode')"
               @action="emit('batch', $event)" />
 
-    <div v-else class="px-3 py-2 border-t border-gray-200 dark:border-gray-700 text-[11px] text-gray-400 dark:text-gray-500 leading-relaxed">
+    <div v-else class="px-3 py-2 border-t border-gray-200 dark:border-neutral-800 text-[11px] text-gray-400 dark:text-neutral-500 leading-relaxed">
       快捷键：j/k 移动 · Enter 打开 · m 已读 · s 收藏 · / 搜索
     </div>
   </aside>
@@ -207,7 +218,7 @@ const emit = defineEmits([
 
 const navRow = 'w-full flex items-center px-3 py-2 rounded-md mb-0.5 text-sm transition-colors'
 const navActive = `${navRow} bg-blue-600 text-white font-medium`
-const navIdle = `${navRow} hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200`
+const navIdle = `${navRow} hover:bg-gray-200 dark:hover:bg-neutral-800 text-gray-700 dark:text-neutral-200`
 const badgeActive = 'text-xs px-1.5 rounded-full min-w-[1.2rem] text-center bg-white text-blue-600'
 const badgeIdle = 'text-xs px-1.5 rounded-full min-w-[1.2rem] text-center bg-blue-100 text-blue-600 dark:bg-blue-900 dark:text-blue-200'
 

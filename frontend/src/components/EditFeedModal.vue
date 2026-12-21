@@ -2,25 +2,25 @@
   <BaseModal :open="open" title="编辑订阅" @close="emit('close')">
     <div class="space-y-4">
       <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-300 mb-1">显示名称</label>
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">显示名称</label>
         <input v-model="customTitle" type="text" placeholder="留空则使用订阅源自带标题"
-               class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600
-                      bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100
+               class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700
+                      bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100
                       focus:outline-none focus:ring-2 focus:ring-blue-500">
         <p class="mt-1 text-xs text-gray-400 truncate">订阅源标题：{{ feed?.title || '(未知)' }}</p>
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-300 mb-1">订阅链接</label>
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">订阅链接</label>
         <input v-model="url" type="text"
-               class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600
-                      bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 font-mono
+               class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700
+                      bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 font-mono
                       focus:outline-none focus:ring-2 focus:ring-blue-500">
         <p class="mt-1 text-xs text-gray-400">修改后会重新抓取；粘贴网站首页也会自动识别订阅地址。</p>
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-gray-300 mb-1">所属分组</label>
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">所属分组</label>
         <BaseDropdown v-model="folderValue" :options="folderOptions" size="sm" block title="所属分组" />
       </div>
 
@@ -36,7 +36,7 @@
     </div>
 
     <template #footer>
-      <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
               @click="emit('close')">
         取消
       </button>

@@ -9,11 +9,11 @@
       <section class="space-y-3">
         <div class="flex items-center gap-2">
           <i class="ph ph-broom text-lg text-blue-600 dark:text-blue-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-gray-100">历史文章保留</h4>
+          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">历史文章保留</h4>
         </div>
 
         <div>
-          <label class="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">保留天数</label>
+          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">保留天数</label>
           <div class="flex flex-wrap gap-1.5 mb-2">
             <button v-for="preset in retentionPresets" :key="preset.days"
                     :class="chipClass(form.retention_days === preset.days)"
@@ -24,21 +24,21 @@
           <div class="flex items-center gap-2">
             <input v-model.number="form.retention_days" type="number" min="0" :max="limits.max_retention_days"
                    class="input-field w-28">
-            <span class="text-xs text-gray-500 dark:text-gray-400">
+            <span class="text-xs text-gray-500 dark:text-neutral-400">
               天（0 = 不自动清理，最长 {{ limits.max_retention_days }} 天）
             </span>
           </div>
         </div>
 
         <div>
-          <label class="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">清理范围</label>
+          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">清理范围</label>
           <div class="space-y-1.5">
             <label v-for="option in scopeOptions" :key="option.value"
                    class="flex items-start gap-2 p-2 rounded-md border cursor-pointer transition
-                          border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/40">
+                          border-gray-200 dark:border-neutral-800 hover:bg-gray-50 dark:hover:bg-neutral-800/40">
               <input v-model="form.retention_scope" type="radio" :value="option.value" class="mt-0.5 accent-blue-600">
               <span class="text-xs">
-                <span class="font-medium text-gray-700 dark:text-gray-200">{{ option.label }}</span>
+                <span class="font-medium text-gray-700 dark:text-neutral-200">{{ option.label }}</span>
                 <span class="block text-gray-400">{{ option.hint }}</span>
               </span>
             </label>
@@ -63,15 +63,15 @@
       <section class="space-y-3">
         <div class="flex items-center gap-2">
           <i class="ph ph-arrows-clockwise text-lg text-emerald-600 dark:text-emerald-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-gray-100">抓取</h4>
+          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">抓取</h4>
         </div>
 
         <div>
-          <label class="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">并发数</label>
+          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">并发数</label>
           <div class="flex items-center gap-2 flex-wrap">
             <input v-model.number="form.fetch_concurrency" type="number"
                    :min="limits.min_concurrency" :max="limits.max_concurrency" class="input-field w-24">
-            <span class="text-xs text-gray-500 dark:text-gray-400">
+            <span class="text-xs text-gray-500 dark:text-neutral-400">
               （{{ limits.min_concurrency }} - {{ limits.max_concurrency }}）
             </span>
             <button class="text-[11px] px-2 py-1 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50
@@ -84,7 +84,7 @@
         </div>
 
         <div>
-          <label class="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">抓取间隔</label>
+          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">抓取间隔</label>
           <div class="flex flex-wrap gap-1.5 mb-2">
             <button v-for="preset in intervalPresets" :key="preset"
                     :class="chipClass(form.fetch_interval === preset)"
@@ -102,14 +102,14 @@
       <!-- 服务器信息 -->
       <section class="space-y-3">
         <div class="flex items-center gap-2">
-          <i class="ph ph-cpu text-lg text-gray-500 dark:text-gray-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-gray-100">服务器检测</h4>
+          <i class="ph ph-cpu text-lg text-gray-500 dark:text-neutral-400"></i>
+          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">服务器检测</h4>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <div v-for="item in serverCards" :key="item.label"
-               class="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
-            <p class="text-[11px] text-gray-500 dark:text-gray-400">{{ item.label }}</p>
-            <p class="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate" :title="item.value">{{ item.value }}</p>
+               class="p-2.5 rounded-lg bg-gray-50 dark:bg-neutral-950 border border-gray-200 dark:border-neutral-800">
+            <p class="text-[11px] text-gray-500 dark:text-neutral-400">{{ item.label }}</p>
+            <p class="text-sm font-semibold text-gray-800 dark:text-neutral-100 truncate" :title="item.value">{{ item.value }}</p>
           </div>
         </div>
       </section>
@@ -117,13 +117,13 @@
 
     <template #footer>
       <span v-if="error" class="mr-auto text-xs text-red-500">{{ error }}</span>
-      <button class="px-3 py-2 text-sm rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-100 dark:hover:bg-gray-700"
+      <button class="px-3 py-2 text-sm rounded border border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300
+                     hover:bg-gray-100 dark:hover:bg-neutral-800"
               :disabled="!data" @click="restoreDefaults">
         恢复默认
       </button>
-      <button class="px-4 py-2 text-sm rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-100 dark:hover:bg-gray-700" @click="emit('close')">取消</button>
+      <button class="px-4 py-2 text-sm rounded border border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300
+                     hover:bg-gray-100 dark:hover:bg-neutral-800" @click="emit('close')">取消</button>
       <button class="px-4 py-2 text-sm rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50
                      flex items-center gap-1"
               :disabled="saving || !data" @click="save">
@@ -239,7 +239,7 @@ const save = () => {
 const chipClass = active =>
   `px-2 py-1 text-xs rounded-md border transition ${active
     ? 'border-blue-400 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300 font-medium'
-    : 'border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'}`
+    : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800'}`
 </script>
 
 <style scoped>
@@ -260,12 +260,12 @@ const chipClass = active =>
 /* 注意：scoped 样式里不要写 `:global(.dark) .input-field`，
    Vue 的 scoped 转换会丢掉 `.input-field`，导致深色规则只落到 <html> 上。 */
 .dark .input-field {
-  border-color: rgb(75 85 99);
-  background-color: rgb(17 24 39);
-  color: rgb(243 244 246);
+  border-color: rgb(64 64 64);
+  background-color: rgb(10 10 10);
+  color: rgb(245 245 245);
 }
 
 .dark .input-field::placeholder {
-  color: rgb(107 114 128);
+  color: rgb(115 115 115);
 }
 </style>
