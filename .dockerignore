@@ -1,0 +1,22 @@
+# The Docker build only needs backend sources and backend/dist (built by CI or
+# `pnpm build` before `docker build`).
+frontend/
+
+# Local environment and runtime state: never bake credentials or data in.
+backend/.env
+backend/.env.*
+backend/data/
+backend/log/
+backend/release/
+*.db
+*.db-shm
+*.db-wal
+*.db.bak-*
+
+# Documentation, tests, and repository metadata.
+doc/
+scripts/
+.github/
+.git/
+*.md
+docker-compose.yml

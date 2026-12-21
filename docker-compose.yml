@@ -1,0 +1,23 @@
+name: rsstracker
+
+services:
+  rsstracker:
+    image: motues/rsstracker:latest
+    restart: unless-stopped
+    ports:
+      - "14080:14080"
+    environment:
+      # Change the default credentials and JWT secret before the first start.
+      RSS_USER: admin
+      RSS_PASS: "change-me-please"
+      JWT_SECRET: "change-me-too"
+      # Runtime defaults (the Settings dialog can override these):
+      # FETCH_INTERVAL: "8h"
+      # FETCH_CONCURRENCY: "4"
+      # ARTICLE_RETENTION_DAYS: "30"
+    volumes:
+      - rsstracker-data:/data
+    stop_grace_period: 30s
+
+volumes:
+  rsstracker-data:

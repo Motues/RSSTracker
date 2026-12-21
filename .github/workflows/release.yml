@@ -1,14 +1,62 @@
-name: Build and Release
+name: Release
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (for example 1.0.0). Leave empty to publish sha-<short>."
+        required: false
+        type: string
+      update_latest:
+        description: "Also update the latest tag"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_DOCKERHUB: motues/rsstracker
+  IMAGE_GHCR: ghcr.io/motues/rsstracker
 
 jobs:
-  build-frontend:
-    name: Build Frontend
+  verify:
+    name: Verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Vet and build
+        run: |
+          cd backend
+          go vet ./...
+          go build ./...
+
+  # The frontend is built exactly once. Both the container image and the native
+  # archives consume this artifact, so neither of them rebuilds it.
+  web:
+    name: Build frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -24,102 +72,242 @@ jobs:
 
       - name: Install dependencies and build
         run: |
-          cd frontend
-          pnpm install
+          pnpm install --frozen-lockfile
           pnpm build
 
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
-          path: backend/dist/
+          path: backend/dist
+          if-no-files-found: error
+          retention-days: 1
 
-  build:
-    name: Build Backend (${{ matrix.goos }}/${{ matrix.goarch }})
-    needs: build-frontend
+  binaries:
+    name: Package ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [verify, web]
     strategy:
+      fail-fast: false
       matrix:
-        goos: [linux, windows]
-        goarch: ["amd64"]
-
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
 
       - name: Download frontend build
         uses: actions/download-artifact@v4
         with:
           name: frontend-dist
-          path: backend/dist/
+          path: backend/dist
 
-      - name: Build Go binary
+      - name: Build and package
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          cd ./backend
+          cd backend
           mkdir -p release/dist
-          # 前端产物要整份带走：index.html / assets / favicon.svg（缺图标时浏览器请求 /favicon.svg 会 404）
+          # The whole frontend output must be shipped: index.html, assets and
+          # favicon.svg (missing it makes the browser request /favicon.svg 404).
           cp -r dist/. release/dist/
           for item in index.html favicon.svg assets; do
-            test -e "release/dist/$item" || { echo "前端产物缺少 $item，检查 frontend/public 与 vite build 输出"; exit 1; }
+            test -e "release/dist/$item" || {
+              echo "frontend output is missing $item; check frontend/public and vite build";
+              exit 1;
+            }
           done
           BINARY="rss-tracker"
-          if [ "${{ matrix.goos }}" = "windows" ]; then
+          if [ "$GOOS" = "windows" ]; then
             BINARY="${BINARY}.exe"
           fi
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
-            go build -ldflags="-s -w" -o "release/${BINARY}" .
-
-      - name: Package
-        run: |
-          cd ./backend/release
-          PKG_NAME="RSS-Tracker-${{ matrix.goos }}-${{ matrix.goarch }}"
-          if [ "${{ matrix.goos }}" = "windows" ]; then
+          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+            go build -trimpath -ldflags="-s -w" -o "release/${BINARY}" .
+          cd release
+          PKG_NAME="RSS-Tracker-${GOOS}-${GOARCH}"
+          if [ "$GOOS" = "windows" ]; then
             zip -r "../${PKG_NAME}.zip" .
           else
             tar -czf "../${PKG_NAME}.tar.gz" .
           fi
 
       - name: Verify package contents
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          cd ./backend
-          PKG_NAME="RSS-Tracker-${{ matrix.goos }}-${{ matrix.goarch }}"
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            LIST="$(unzip -l ${PKG_NAME}.zip)"
+          cd backend
+          PKG_NAME="RSS-Tracker-${GOOS}-${GOARCH}"
+          if [ "$GOOS" = "windows" ]; then
+            LIST="$(unzip -l "${PKG_NAME}.zip")"
           else
-            LIST="$(tar -tzf ${PKG_NAME}.tar.gz)"
+            LIST="$(tar -tzf "${PKG_NAME}.tar.gz")"
           fi
           echo "$LIST"
-          # 归档里的路径分隔符随打包工具而定（Linux 的 zip/tar 用 /），这里两种都认
-          echo "$LIST" | grep -Eq 'dist[/\\]index\.html' || { echo "发布包缺少 dist/index.html"; exit 1; }
-          echo "$LIST" | grep -Eq 'dist[/\\]favicon\.svg' || { echo "发布包缺少 dist/favicon.svg"; exit 1; }
-          echo "发布包已包含 index.html 与 favicon.svg"
+          # Archive path separators depend on the packing tool; accept both.
+          echo "$LIST" | grep -Eq 'dist[/\\]index\.html' || { echo "archive is missing dist/index.html"; exit 1; }
+          echo "$LIST" | grep -Eq 'dist[/\\]favicon\.svg' || { echo "archive is missing dist/favicon.svg"; exit 1; }
+          echo "archive contains index.html and favicon.svg"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: binaries-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: archive-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             ./backend/RSS-Tracker-*.tar.gz
             ./backend/RSS-Tracker-*.zip
+          if-no-files-found: error
+          retention-days: 3
 
-  release:
-    name: Create GitHub Release
-    needs: build
+  publish:
+    name: Publish to GHCR and Docker Hub
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [verify, web]
     steps:
-      - name: Download all artifacts
+      - uses: actions/checkout@v4
+
+      - name: Download frontend build
         uses: actions/download-artifact@v4
         with:
-          path: ./artifacts
+          name: frontend-dist
+          path: backend/dist
 
-      - name: Display structure
-        run: ls -R ./artifacts
+      - name: Check Docker Hub credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN as repository secrets."
+            exit 1
+          fi
 
-      - name: Create Release
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ env.IMAGE_DOCKERHUB }}
+            ${{ env.IMAGE_GHCR }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.version != '' }}
+            type=sha,format=short,prefix=sha-,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (github.event_name == 'workflow_dispatch' && inputs.update_latest) }}
+          labels: |
+            org.opencontainers.image.title=RSSTracker
+            org.opencontainers.image.description=A personal, self-hosted RSS tracker in a single binary
+            org.opencontainers.image.source=https://github.com/Motues/RSSTracker
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || github.sha }}
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,scope=release,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Summary
+        run: |
+          {
+            echo "### Images published"
+            echo ""
+            echo '```'
+            echo "${{ env.IMAGE_DOCKERHUB }}"
+            echo "${{ env.IMAGE_GHCR }}"
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Publish the GitHub release only after both the archives and the Docker
+    # images are available.
+    needs: [binaries, publish]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+
+      - name: Resolve release tag
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v${INPUT_VERSION#v}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          case "${tag}" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: RSSTracker ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.prerelease }}
           files: |
-            ./artifacts/**/*.tar.gz
-            ./artifacts/**/*.zip
-          token: ${{ secrets.GITHUB_TOKEN }}
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
