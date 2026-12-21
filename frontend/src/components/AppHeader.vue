@@ -1,13 +1,13 @@
 <template>
-  <header class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 shadow-sm z-10 sticky top-0">
+  <header class="bg-white dark:bg-neutral-900 border-b border-gray-200 dark:border-neutral-800 shadow-sm z-10 sticky top-0">
     <!-- 第一行：标题与全局操作 -->
     <div class="px-3 py-2 md:px-4 flex items-center gap-2">
-      <button class="md:hidden p-1 text-gray-600 dark:text-gray-300" @click="emit('toggle-sidebar')">
+      <button class="md:hidden p-1 text-gray-600 dark:text-neutral-300" @click="emit('toggle-sidebar')">
         <i class="ph ph-list text-2xl"></i>
       </button>
 
       <div class="min-w-0 flex-1">
-        <h2 class="text-base md:text-lg font-bold text-gray-800 dark:text-gray-100 truncate">{{ title }}</h2>
+        <h2 class="text-base md:text-lg font-bold text-gray-800 dark:text-neutral-100 truncate">{{ title }}</h2>
         <p v-if="resultInfo" class="text-[11px] text-gray-400 truncate">{{ resultInfo }}</p>
       </div>
 
@@ -35,8 +35,8 @@
       <div class="relative w-44 sm:w-56 md:w-auto md:flex-1 shrink-0">
         <i class="ph ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-gray-400"></i>
         <input ref="searchInput" :value="keyword" type="search" placeholder="搜索标题或摘要 (/ 聚焦)"
-               class="w-full pl-8 pr-8 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600
-                      bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 placeholder-gray-400
+               class="w-full pl-8 pr-8 py-1.5 text-sm rounded-md border border-gray-300 dark:border-neutral-700
+                      bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 placeholder-gray-400
                       focus:outline-none focus:ring-2 focus:ring-blue-500"
                @input="emit('update:keyword', $event.target.value)">
         <button v-if="keyword" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
@@ -45,7 +45,7 @@
         </button>
       </div>
 
-      <div class="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-0.5 shrink-0">
+      <div class="flex bg-gray-100 dark:bg-neutral-950 rounded-lg p-0.5 shrink-0">
         <button v-for="option in filterOptions" :key="option.value"
                 :class="chipClass(filterStatus === option.value)"
                 @click="emit('set-filter', option.value)">
@@ -56,7 +56,7 @@
       <button :class="['shrink-0 text-xs px-2 py-1.5 rounded-md border transition flex items-center gap-1 whitespace-nowrap',
                        starredOnly
                          ? 'border-amber-400 bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300'
-                         : 'border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700']"
+                         : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800']"
               title="只看收藏" @click="emit('toggle-starred')">
         <i :class="starredOnly ? 'ph ph-star-fill' : 'ph ph-star'"></i>
         <span class="hidden sm:inline">收藏</span>
@@ -76,7 +76,7 @@
                     title="时间范围"
                     @update:modelValue="emit('set-range', $event)" />
 
-      <div class="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-0.5 shrink-0">
+      <div class="flex bg-gray-100 dark:bg-neutral-950 rounded-lg p-0.5 shrink-0">
         <button v-for="option in viewOptions" :key="option.value"
                 :class="chipClass(viewMode === option.value)"
                 :title="option.label"
@@ -88,7 +88,7 @@
       <button :class="['shrink-0 text-xs px-2 py-1.5 rounded-md border transition flex items-center gap-1 whitespace-nowrap',
                        grouped
                          ? 'border-blue-400 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300'
-                         : 'border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700']"
+                         : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800']"
               title="按订阅源分组展示" @click="emit('toggle-grouped')">
         <i class="ph ph-squares-four"></i>
         <span class="hidden sm:inline">分组</span>
@@ -157,7 +157,7 @@ const rangeOptions = [
 ]
 
 const chipClass = active =>
-  `px-2 py-1 text-xs rounded-md transition ${active ? 'bg-white dark:bg-gray-700 shadow text-blue-600 dark:text-blue-300 font-medium' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`
+  `px-2 py-1 text-xs rounded-md transition ${active ? 'bg-white dark:bg-neutral-800 shadow text-blue-600 dark:text-blue-300 font-medium' : 'text-gray-500 dark:text-neutral-400 hover:text-gray-700 dark:hover:text-neutral-200'}`
 
 defineExpose({
   focusSearch: () => searchInput.value?.focus(),
@@ -181,7 +181,7 @@ defineExpose({
 }
 
 .dark .hbtn {
-  color: rgb(209 213 219);
+  color: rgb(212 212 212);
 }
 
 .dark .hbtn:hover {

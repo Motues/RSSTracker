@@ -12,11 +12,11 @@
 
   <div v-if="state.confirm" class="fixed inset-0 z-[90] bg-black/50 flex items-center justify-center p-4"
        @click.self="resolveConfirm(false)">
-    <div class="w-full max-w-sm rounded-lg shadow-xl bg-white dark:bg-gray-800 p-5">
-      <h3 class="text-base font-bold mb-2 text-gray-800 dark:text-gray-100">{{ state.confirm.title }}</h3>
-      <p v-if="state.confirm.message" class="text-sm text-gray-600 dark:text-gray-300 whitespace-pre-line mb-5">{{ state.confirm.message }}</p>
+    <div class="w-full max-w-sm rounded-lg shadow-xl bg-white dark:bg-neutral-900 p-5">
+      <h3 class="text-base font-bold mb-2 text-gray-800 dark:text-neutral-100">{{ state.confirm.title }}</h3>
+      <p v-if="state.confirm.message" class="text-sm text-gray-600 dark:text-neutral-300 whitespace-pre-line mb-5">{{ state.confirm.message }}</p>
       <div class="flex justify-end gap-2">
-        <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+        <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
                 @click="resolveConfirm(false)">
           {{ state.confirm.cancelText }}
         </button>
@@ -36,8 +36,8 @@ const toastClass = type => ({
   success: 'bg-green-600 text-white',
   error: 'bg-red-600 text-white',
   warn: 'bg-amber-500 text-white',
-  info: 'bg-gray-800 text-white dark:bg-gray-700',
-}[type] || 'bg-gray-800 text-white dark:bg-gray-700')
+  info: 'bg-gray-800 text-white dark:bg-neutral-800',
+}[type] || 'bg-gray-800 text-white dark:bg-neutral-800')
 
 const iconClass = type => ({
   success: 'ph ph-check-circle',

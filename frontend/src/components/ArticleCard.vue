@@ -8,7 +8,7 @@
     <template v-if="viewMode === 'title'">
       <span class="flex items-center gap-2 min-w-0">
         <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-blue-500 shrink-0"></i>
-        <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-gray-500' : 'text-gray-800 dark:text-gray-100 font-medium']">
+        <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-neutral-500' : 'text-gray-800 dark:text-neutral-100 font-medium']">
           {{ article.title || '(无标题)' }}
         </span>
       </span>
@@ -19,7 +19,7 @@
     <template v-else-if="viewMode === 'compact'">
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-blue-500 shrink-0"></i>
-        <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-gray-500' : 'text-gray-800 dark:text-gray-100 font-medium']">
+        <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-neutral-500' : 'text-gray-800 dark:text-neutral-100 font-medium']">
           {{ article.title || '(无标题)' }}
         </span>
       </div>
@@ -33,14 +33,14 @@
     <!-- 卡片模式 -->
     <template v-else>
       <div class="flex flex-col md:flex-row md:justify-between md:items-start mb-2 gap-1">
-        <h3 :class="['text-base md:text-lg font-bold leading-snug min-w-0', article.is_read ? 'text-gray-500 dark:text-gray-400' : 'text-gray-800 dark:text-gray-100']">
+        <h3 :class="['text-base md:text-lg font-bold leading-snug min-w-0', article.is_read ? 'text-gray-500 dark:text-neutral-400' : 'text-gray-800 dark:text-neutral-100']">
           <i v-if="article.is_starred" class="ph ph-star-fill text-amber-400 mr-1"></i>
           {{ article.title || '(无标题)' }}
         </h3>
         <span class="text-xs text-gray-400 whitespace-nowrap">{{ relativeTime(article.pub_date) }}</span>
       </div>
 
-      <p class="text-gray-600 dark:text-gray-400 text-sm line-clamp-2 mb-3 break-words">
+      <p class="text-gray-600 dark:text-neutral-400 text-sm line-clamp-2 mb-3 break-words">
         {{ plainText }}
       </p>
 
@@ -80,7 +80,7 @@ const cardClass = computed(() => {
     props.viewMode === 'title' ? 'items-center justify-between px-3 py-2 gap-2' : '',
     props.viewMode === 'compact' ? 'items-center justify-between px-3 py-2 gap-2' : '',
     props.viewMode === 'card' ? 'flex-col p-4' : '',
-    'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700',
+    'bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-800',
     'hover:border-blue-300 dark:hover:border-blue-600',
     props.article.is_read ? 'opacity-70' : '',
     props.viewMode === 'card' && !props.article.is_read ? 'border-l-4 border-l-blue-500' : '',

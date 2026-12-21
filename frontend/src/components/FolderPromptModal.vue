@@ -1,13 +1,13 @@
 <template>
   <BaseModal :open="open" :title="title" size="sm" @close="emit('close')">
     <input v-model="name" type="text" :placeholder="placeholder" autofocus
-           class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600
-                  bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100
+           class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700
+                  bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100
                   focus:outline-none focus:ring-2 focus:ring-blue-500"
            @keyup.enter="submit">
 
     <template #footer>
-      <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
               @click="emit('close')">
         取消
       </button>

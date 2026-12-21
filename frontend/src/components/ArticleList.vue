@@ -4,18 +4,18 @@
     <SkeletonList v-if="loading && articles.length === 0" :count="4" :view-mode="viewMode" />
 
     <!-- 空状态 -->
-    <div v-else-if="articles.length === 0" class="text-center text-gray-500 dark:text-gray-400 mt-20 px-4">
+    <div v-else-if="articles.length === 0" class="text-center text-gray-500 dark:text-neutral-400 mt-20 px-4">
       <i class="ph ph-newspaper text-4xl mb-2"></i>
       <p class="mb-1">{{ emptyTitle }}</p>
-      <p v-if="emptyHint" class="text-xs text-gray-400 dark:text-gray-500">{{ emptyHint }}</p>
+      <p v-if="emptyHint" class="text-xs text-gray-400 dark:text-neutral-500">{{ emptyHint }}</p>
     </div>
 
     <!-- 按订阅源分组 -->
     <div v-else-if="grouped" class="space-y-6 max-w-4xl mx-auto">
       <section v-for="group in groups" :key="group.key">
-        <div class="sticky top-0 z-10 -mx-1 px-1 py-2 bg-gray-100/90 dark:bg-gray-900/90 backdrop-blur
-                    flex items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700">
-          <h3 class="text-sm font-bold text-gray-700 dark:text-gray-200 truncate">
+        <div class="sticky top-0 z-10 -mx-1 px-1 py-2 bg-gray-100/90 dark:bg-neutral-950/90 backdrop-blur
+                    flex items-center justify-between gap-2 border-b border-gray-200 dark:border-neutral-800">
+          <h3 class="text-sm font-bold text-gray-700 dark:text-neutral-200 truncate">
             <i class="ph ph-rss mr-1 text-orange-500"></i>{{ group.title }}
           </h3>
           <span class="text-xs text-gray-400 shrink-0">{{ group.items.length }} 篇</span>
@@ -50,14 +50,14 @@
     <div v-if="!grouped && (page > 1 || hasMore)" class="flex justify-center mt-6 mb-10 pb-10 md:pb-0">
       <div class="flex items-center gap-2">
         <button @click="emit('change-page', page - 1)" :disabled="page <= 1"
-                class="px-3 py-1 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600
-                       disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700">
+                class="px-3 py-1 text-sm rounded border bg-white dark:bg-neutral-900 border-gray-300 dark:border-neutral-700
+                       disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-neutral-800">
           上一页
         </button>
-        <span class="px-2 text-sm text-gray-600 dark:text-gray-300">第 {{ page }} 页</span>
+        <span class="px-2 text-sm text-gray-600 dark:text-neutral-300">第 {{ page }} 页</span>
         <button @click="emit('change-page', page + 1)" :disabled="!hasMore"
-                class="px-3 py-1 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600
-                       disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700">
+                class="px-3 py-1 text-sm rounded border bg-white dark:bg-neutral-900 border-gray-300 dark:border-neutral-700
+                       disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-neutral-800">
           下一页
         </button>
       </div>

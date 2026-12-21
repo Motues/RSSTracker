@@ -21,7 +21,7 @@ body {
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #4b5563;
+  background: #404040;
 }
 
 .line-clamp-2 {

@@ -1,6 +1,6 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-gray-900 p-4">
-    <div class="bg-white dark:bg-gray-800 p-6 md:p-8 rounded-lg shadow-md w-full max-w-sm">
+  <div class="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-neutral-950 p-4">
+    <div class="bg-white dark:bg-neutral-900 p-6 md:p-8 rounded-lg shadow-md w-full max-w-sm">
       <div class="flex items-center justify-center gap-2 mb-6">
         <img src="/favicon.svg" alt="RSS Tracker" class="w-7 h-7">
         <h2 class="text-2xl font-bold text-blue-600 dark:text-blue-400">RSS Tracker</h2>
@@ -8,17 +8,17 @@
 
       <form @submit.prevent="handleLogin">
         <div class="mb-4">
-          <label class="block text-gray-700 dark:text-gray-200 text-sm font-bold mb-2">用户名</label>
+          <label class="block text-gray-700 dark:text-neutral-200 text-sm font-bold mb-2">用户名</label>
           <input v-model="form.username" type="text" required placeholder="admin"
-                 class="w-full px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600
-                        bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100
+                 class="w-full px-3 py-2 rounded-md border border-gray-300 dark:border-neutral-700
+                        bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100
                         focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
         <div class="mb-6">
-          <label class="block text-gray-700 dark:text-gray-200 text-sm font-bold mb-2">密码</label>
+          <label class="block text-gray-700 dark:text-neutral-200 text-sm font-bold mb-2">密码</label>
           <input v-model="form.password" type="password" required placeholder="password"
-                 class="w-full px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600
-                        bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100
+                 class="w-full px-3 py-2 rounded-md border border-gray-300 dark:border-neutral-700
+                        bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100
                         focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
 
@@ -32,7 +32,7 @@
         </button>
       </form>
 
-      <button class="mt-4 w-full text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 flex items-center justify-center gap-1"
+      <button class="mt-4 w-full text-xs text-gray-400 hover:text-gray-600 dark:hover:text-neutral-300 flex items-center justify-center gap-1"
               @click="cycleTheme">
         <i :class="['ph', themeIcon]"></i>{{ themeLabel }}
       </button>

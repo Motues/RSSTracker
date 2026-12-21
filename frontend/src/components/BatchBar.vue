@@ -1,6 +1,6 @@
 <template>
-  <div class="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 space-y-2">
-    <div class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-300">
+  <div class="border-t border-gray-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 space-y-2">
+    <div class="flex items-center justify-between text-xs text-gray-600 dark:text-neutral-300">
       <span>已选 {{ selectedCount }} 个订阅</span>
       <div class="flex items-center gap-2">
         <button class="hover:text-blue-600" @click="emit('select-all')">{{ allSelected ? '取消全选' : '全选' }}</button>

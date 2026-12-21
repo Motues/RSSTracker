@@ -462,6 +462,35 @@ async function main() {
   check('移动端侧边栏底部内容完整可见',
     drawerLayout && drawerLayout.footerBottom <= drawerLayout.viewportHeight + 1 && drawerLayout.footerTop >= 0,
     JSON.stringify(drawerLayout))
+  const mobileActions = await cdp.evaluate(`(() => {
+    const aside = document.querySelector('aside');
+    if (!aside) return { feeds: false, folders: false };
+    const feedRows = Array.from(aside.querySelectorAll('[data-feed-id]'));
+    const feeds = feedRows.length > 0 && feedRows.every(row => ['编辑订阅', '删除订阅'].every(title => {
+      const btn = row.querySelector('button[title="' + title + '"]');
+      if (!btn) return false;
+      const rect = btn.getBoundingClientRect();
+      return rect.width > 0 && getComputedStyle(btn).visibility === 'visible';
+    }));
+    const folderButtons = Array.from(aside.querySelectorAll('button[title="重命名分组"], button[title="删除分组"]'))
+      .filter(btn => btn.getBoundingClientRect().width > 0);
+    const folders = folderButtons.filter(btn => btn.title === '重命名分组').length >= 2
+      && folderButtons.filter(btn => btn.title === '删除分组').length >= 2;
+    return { feeds, folders };
+  })()`)
+  check('移动端订阅行显示编辑/删除按钮', mobileActions.feeds, JSON.stringify(mobileActions))
+  check('移动端分组显示重命名/删除按钮', mobileActions.folders, JSON.stringify(mobileActions))
+  const mobileEditClicked = await cdp.evaluate(`(() => {
+    const btn = document.querySelector('aside [data-feed-id] button[title="编辑订阅"]');
+    if (!btn || btn.getBoundingClientRect().width === 0) return false;
+    btn.click();
+    return true;
+  })()`)
+  await cdp.waitFor(`document.body.textContent.includes('编辑订阅')`, '移动端编辑订阅弹窗')
+  check('移动端点击编辑按钮打开弹窗', mobileEditClicked && await cdp.evaluate(`document.body.textContent.includes('编辑订阅')`))
+  check('移动端编辑后侧边栏保持打开', await cdp.evaluate(`Math.round(document.querySelector('aside').getBoundingClientRect().left) >= 0`))
+  await cdp.evaluate(clickByText('取消'))
+  await sleep(300)
   await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
   await cdp.send('Emulation.clearDeviceMetricsOverride')
   await sleep(500)

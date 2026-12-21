@@ -8,9 +8,9 @@
       <!-- 概览 -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         <div v-for="card in summaryCards" :key="card.label"
-             class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
-          <p class="text-[11px] text-gray-500 dark:text-gray-400">{{ card.label }}</p>
-          <p :class="['text-lg font-bold', card.tone || 'text-gray-800 dark:text-gray-100']">{{ card.value }}</p>
+             class="p-3 rounded-lg bg-gray-50 dark:bg-neutral-950 border border-gray-200 dark:border-neutral-800">
+          <p class="text-[11px] text-gray-500 dark:text-neutral-400">{{ card.label }}</p>
+          <p :class="['text-lg font-bold', card.tone || 'text-gray-800 dark:text-neutral-100']">{{ card.value }}</p>
         </div>
       </div>
 
@@ -24,7 +24,7 @@
           抓取间隔 <b>{{ data.summary.fetch_interval }}</b>，并发 <b>{{ data.summary.concurrency }}</b>。
         </p>
         <button class="text-xs px-2 py-1.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100
-                       dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 flex items-center gap-1"
+                       dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800 flex items-center gap-1"
                 @click="emit('open-settings')">
           <i class="ph ph-gear"></i>修改设置
         </button>
@@ -34,7 +34,7 @@
           <i :class="['ph ph-arrows-clockwise', refreshing ? 'animate-spin' : '']"></i>刷新全部
         </button>
         <button class="text-xs px-2 py-1.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100
-                       dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 flex items-center gap-1"
+                       dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800 flex items-center gap-1"
                 @click="emit('cleanup', { days: data.summary.retention_days, scope: data.summary.retention_scope })">
           <i class="ph ph-broom"></i>立即清理历史文章
         </button>
@@ -43,10 +43,10 @@
       <!-- 订阅明细 -->
       <div class="space-y-2">
         <div v-for="feed in data.feeds" :key="feed.id"
-             class="p-3 rounded-lg border bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700">
+             class="p-3 rounded-lg border bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-800">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 flex-1">
-              <p class="text-sm font-medium text-gray-800 dark:text-gray-100 truncate flex items-center gap-1">
+              <p class="text-sm font-medium text-gray-800 dark:text-neutral-100 truncate flex items-center gap-1">
                 <i v-if="feed.is_failed" class="ph ph-warning-circle text-red-500"
                    :title="feed.last_error || '连续抓取失败'"></i>
                 {{ feed.display_title }}
@@ -63,7 +63,7 @@
             </div>
           </div>
 
-          <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400">
+          <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500 dark:text-neutral-400">
             <span v-if="feed.folder_name"><i class="ph ph-folder-simple mr-1"></i>{{ feed.folder_name }}</span>
             <span><i class="ph ph-clock mr-1"></i>{{ feed.last_fetch ? relativeTime(feed.last_fetch) : '尚未抓取' }}</span>
             <span><i class="ph ph-timer mr-1"></i>{{ formatDuration(feed.last_duration_ms) }}</span>
@@ -87,11 +87,11 @@
           </div>
 
           <div class="mt-2 flex items-center gap-2">
-            <button class="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-gray-600
-                           text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+            <button class="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-neutral-700
+                           text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
                     @click="emit('refresh-feed', feed.id)">刷新这个订阅</button>
-            <button class="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-gray-600
-                           text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+            <button class="text-[11px] px-2 py-1 rounded border border-gray-300 dark:border-neutral-700
+                           text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
                     @click="emit('edit', feed)">编辑</button>
             <button class="text-[11px] px-2 py-1 rounded border border-red-300 dark:border-red-700
                            text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30"

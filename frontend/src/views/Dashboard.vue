@@ -1,5 +1,5 @@
 <template>
-  <div class="flex app-viewport bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
+  <div class="flex app-viewport bg-gray-100 dark:bg-neutral-950 relative overflow-hidden">
     <!-- 移动端侧边栏遮罩 -->
     <div v-if="sidebarOpen" class="fixed inset-0 bg-black/50 z-20 md:hidden" @click="sidebarOpen = false"></div>
 

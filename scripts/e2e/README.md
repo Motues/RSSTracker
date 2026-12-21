@@ -6,7 +6,7 @@ RSSTracker 的端到端回归套件。全部脚本运行在 **Windows + PowerShe
 | 脚本 | 覆盖内容 | 断言数 |
 | --- | --- | --- |
 | `api-test.ps1` | 后端接口：自动发现、搜索/排序/时间范围、游标分页、收藏、分组 CRUD 与筛选、批量操作、OPML 嵌套导入导出、历史清理、墓碑防复活、运行时设置、状态面板、登录限流、鉴权 | 132 |
-| `cdp-test.mjs` | 界面：真实登录、列表渲染、订阅源搜索、文章搜索、自绘下拉菜单、排序、时间范围、收藏、三种视图、分组视图、暗色模式、设置输入框深色适配、快捷键、状态面板、设置面板、多选批量、刷新、移动端侧边栏布局、JS 运行时错误 | 62 |
+| `cdp-test.mjs` | 界面：真实登录、列表渲染、订阅源搜索、文章搜索、自绘下拉菜单、排序、时间范围、收藏、三种视图、分组视图、暗色模式、设置输入框深色适配、快捷键、状态面板、设置面板、多选批量、刷新、移动端侧边栏布局与操作按钮、JS 运行时错误 | 66 |
 | `migration-test.ps1` | 旧库结构迁移：备份生成、数据与已读状态保留、迁移后同 GUID 跨源可入库 | 10 |
 | `screenshot.mjs` | 亮色 / 暗色 / 状态面板 / 设置 / 下拉菜单亮暗 / 移动端 / 移动端侧边栏 / 侧边栏搜索九张截图，供人工核对 | - |
 | `feedserver.js` | 本地假 RSS 服务（含"有无 feed 声明"的页面，用于验证自动发现） | - |
@@ -58,7 +58,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Data\Desktop\Github\Motue
 & "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe" --headless=new --disable-gpu `
   --remote-debugging-port=9222 --user-data-dir="$e2e\chrome-profile" about:blank
 
-# 5) 界面套件（期望 62/62）
+# 5) 界面套件（期望 66/66）
 node C:\Data\Desktop\Github\Motues\RSSTracker\scripts\e2e\cdp-test.mjs
 
 # 6) 可选：截图
