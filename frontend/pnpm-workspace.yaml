@@ -1,3 +1,5 @@
+allowBuilds:
+  esbuild: true
 overrides:
   '@vue/server-renderer': 3.5.48
   browserslist: 4.30.0
