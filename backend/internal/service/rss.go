@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/md5"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -273,11 +272,13 @@ func attemptFetch(ctx context.Context, db *gorm.DB, feed *database.Feed, isFirst
 		return out
 	}
 
-	fp := gofeed.NewParser()
-	parsedFeed, err := fp.ParseString(string(body))
+	parsedFeed, repaired, err := parseFeedXML(body)
 	if err != nil {
 		out.Err = fmt.Errorf("解析失败: %w", err)
 		return out
+	}
+	if repaired {
+		log.Printf("[Fetch] feed#%d 订阅源存在 XML 语法错误，已自动修复并解析成功", feed.ID)
 	}
 
 	// 更新 Feed 信息及最后抓取时间，并重置失败计数
@@ -508,6 +509,3 @@ func resetFailure(db *gorm.DB, feed *database.Feed) {
 	feed.IsFailed = false
 	feed.LastError = ""
 }
-
-// ErrNoFeedFound 未找到可用订阅链接
-var ErrNoFeedFound = errors.New("未找到有效的 RSS 订阅链接")
