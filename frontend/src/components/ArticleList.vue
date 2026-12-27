@@ -16,9 +16,9 @@
         <div class="sticky top-0 z-10 -mx-1 px-1 py-2 bg-gray-100/90 dark:bg-neutral-950/90 backdrop-blur
                     flex items-center justify-between gap-2 border-b border-gray-200 dark:border-neutral-800">
           <h3 class="text-sm font-bold text-gray-700 dark:text-neutral-200 truncate">
-            <i class="ph ph-rss mr-1 text-orange-500"></i>{{ group.title }}
+            <i class="ph ph-rss mr-1 text-brand-500"></i>{{ group.title }}
           </h3>
-          <span class="text-xs text-gray-400 shrink-0">{{ group.items.length }} 篇</span>
+          <span class="text-xs text-gray-400 shrink-0">{{ $t('article.list.groupCount', { count: group.items.length }) }}</span>
         </div>
         <div :class="['mt-2', listGap]">
           <ArticleCard v-for="item in group.items" :key="item.article.id"
@@ -31,7 +31,7 @@
         </div>
       </section>
       <p v-if="truncated" class="text-center text-xs text-gray-400 pb-6">
-        分组视图最多展示 {{ limit }} 篇，剩余 {{ total - articles.length }} 篇请切回普通视图或缩小筛选范围
+        {{ $t('article.list.truncated', { limit, remaining: total - articles.length }) }}
       </p>
     </div>
 
@@ -52,13 +52,13 @@
         <button @click="emit('change-page', page - 1)" :disabled="page <= 1"
                 class="px-3 py-1 text-sm rounded border bg-white dark:bg-neutral-900 border-gray-300 dark:border-neutral-700
                        disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-neutral-800">
-          上一页
+          {{ $t('article.list.previous') }}
         </button>
-        <span class="px-2 text-sm text-gray-600 dark:text-neutral-300">第 {{ page }} 页</span>
+        <span class="px-2 text-sm text-gray-600 dark:text-neutral-300">{{ $t('article.list.pageInfo', { page }) }}</span>
         <button @click="emit('change-page', page + 1)" :disabled="!hasMore"
                 class="px-3 py-1 text-sm rounded border bg-white dark:bg-neutral-900 border-gray-300 dark:border-neutral-700
                        disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-neutral-800">
-          下一页
+          {{ $t('article.list.next') }}
         </button>
       </div>
     </div>
@@ -69,6 +69,7 @@
 import { computed } from 'vue'
 import ArticleCard from './ArticleCard.vue'
 import SkeletonList from './SkeletonList.vue'
+import { t } from '../i18n'
 
 const props = defineProps({
   articles: { type: Array, default: () => [] },
@@ -95,7 +96,7 @@ const groups = computed(() => {
   props.articles.forEach((article, index) => {
     const key = article.feed_id
     if (!map.has(key)) {
-      map.set(key, { key, title: article.feed_title || '未知订阅源', items: [] })
+      map.set(key, { key, title: article.feed_title || t('article.unknownFeed'), items: [] })
     }
     // 记录全局下标，键盘快捷键滚动定位时才不会错位
     map.get(key).items.push({ article, index })
@@ -105,24 +106,32 @@ const groups = computed(() => {
 
 const truncated = computed(() => props.grouped && props.total > props.articles.length)
 
-const rangeLabel = computed(() => ({ today: '今天', '3d': '近 3 天', '7d': '近 7 天' }[props.timeRange] || ''))
+const rangeLabel = computed(() => {
+  const key = { today: 'timeRange.today', '3d': 'timeRange.3d', '7d': 'timeRange.7d' }[props.timeRange]
+  return key ? t(key) : ''
+})
+
+const rangePhrase = computed(() => {
+  const key = { today: 'timeRange.todayPhrase', '3d': 'timeRange.3dPhrase', '7d': 'timeRange.7dPhrase' }[props.timeRange]
+  return key ? t(key) : ''
+})
 
 const emptyTitle = computed(() => {
-  if (props.keyword) return `没有找到与「${props.keyword}」匹配的文章`
-  if (props.starredOnly) return '还没有收藏的文章'
-  if (props.filterStatus === 'unread') return '没有未读文章'
-  if (rangeLabel.value) return `${rangeLabel.value}没有文章`
-  return '没有找到相关文章'
+  if (props.keyword) return t('article.list.emptyKeyword', { keyword: props.keyword })
+  if (props.starredOnly) return t('article.list.emptyStarred')
+  if (props.filterStatus === 'unread') return t('article.list.emptyUnread')
+  if (rangePhrase.value) return t('article.list.emptyRange', { range: rangePhrase.value })
+  return t('article.list.emptyDefault')
 })
 
 const emptyHint = computed(() => {
   if (props.keyword) {
-    if (props.filterStatus === 'unread') return '当前只在「未读」范围内搜索，可切换到「所有」再试'
-    if (rangeLabel.value) return `当前限制了时间范围：${rangeLabel.value}`
-    return '换个关键词试试'
+    if (props.filterStatus === 'unread') return t('article.list.hintKeywordUnread')
+    if (rangeLabel.value) return t('article.list.hintKeywordRange', { range: rangeLabel.value })
+    return t('article.list.hintKeywordOther')
   }
   if (props.filterStatus === 'unread' && !props.starredOnly && !rangeLabel.value) {
-    return '所有文章都已读完，或者先到左侧添加订阅源'
+    return t('article.list.hintUnreadDefault')
   }
   return ''
 })

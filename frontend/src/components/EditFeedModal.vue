@@ -1,36 +1,36 @@
 <template>
-  <BaseModal :open="open" title="编辑订阅" @close="emit('close')">
+  <BaseModal :open="open" :title="$t('editFeed.title')" @close="emit('close')">
     <div class="space-y-4">
       <div>
-        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">显示名称</label>
-        <input v-model="customTitle" type="text" placeholder="留空则使用订阅源自带标题"
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">{{ $t('editFeed.displayName') }}</label>
+        <input v-model="customTitle" type="text" :placeholder="$t('editFeed.displayNamePlaceholder')"
                class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700
                       bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100
-                      focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <p class="mt-1 text-xs text-gray-400 truncate">订阅源标题：{{ feed?.title || '(未知)' }}</p>
+                      focus:outline-none focus:ring-2 focus:ring-brand-500">
+        <p class="mt-1 text-xs text-gray-400 truncate">{{ $t('editFeed.sourceTitle', { title: feed?.title || $t('editFeed.unknownTitle') }) }}</p>
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">订阅链接</label>
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">{{ $t('editFeed.feedUrl') }}</label>
         <input v-model="url" type="text"
                class="w-full px-3 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700
                       bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 font-mono
-                      focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <p class="mt-1 text-xs text-gray-400">修改后会重新抓取；粘贴网站首页也会自动识别订阅地址。</p>
+                      focus:outline-none focus:ring-2 focus:ring-brand-500">
+        <p class="mt-1 text-xs text-gray-400">{{ $t('editFeed.feedUrlHint') }}</p>
       </div>
 
       <div>
-        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">所属分组</label>
-        <BaseDropdown v-model="folderValue" :options="folderOptions" size="sm" block title="所属分组" />
+        <label class="block text-sm text-gray-600 dark:text-neutral-300 mb-1">{{ $t('editFeed.folder') }}</label>
+        <BaseDropdown v-model="folderValue" :options="folderOptions" size="sm" block :title="$t('editFeed.folder')" />
       </div>
 
       <div v-if="feed?.suggested_url" class="p-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700">
         <p class="text-xs text-amber-700 dark:text-amber-300 mb-2">
-          检测到可能可用的新链接：<span class="font-mono break-all">{{ feed.suggested_url }}</span>
+          {{ $t('editFeed.suggestedPrefix') }}<span class="font-mono break-all">{{ feed.suggested_url }}</span>
         </p>
         <button class="text-xs px-2 py-1 rounded bg-amber-500 text-white hover:bg-amber-600"
                 @click="emit('apply-suggest', feed.id)">
-          一键替换为该链接
+          {{ $t('editFeed.applySuggestion') }}
         </button>
       </div>
     </div>
@@ -38,13 +38,13 @@
     <template #footer>
       <button class="px-4 py-2 text-sm rounded text-gray-600 dark:text-neutral-300 hover:bg-gray-100 dark:hover:bg-neutral-800"
               @click="emit('close')">
-        取消
+        {{ $t('common.cancel') }}
       </button>
-      <button class="px-4 py-2 text-sm rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50
+      <button class="px-4 py-2 text-sm rounded bg-brand-500 text-white hover:bg-brand-600 disabled:opacity-50
                      flex items-center gap-1"
               :disabled="loading" @click="save">
         <i v-if="loading" class="ph ph-spinner animate-spin"></i>
-        保存
+        {{ $t('common.save') }}
       </button>
     </template>
   </BaseModal>
@@ -54,6 +54,7 @@
 import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
 import BaseDropdown from './BaseDropdown.vue'
+import { t } from '../i18n'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -69,7 +70,7 @@ const url = ref('')
 const folderValue = ref('none')
 
 const folderOptions = computed(() => [
-  { value: 'none', label: '未分组' },
+  { value: 'none', label: t('common.ungrouped') },
   ...props.folders.map(folder => ({ value: String(folder.id), label: folder.name })),
 ])
 

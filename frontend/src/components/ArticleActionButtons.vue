@@ -1,16 +1,16 @@
 <template>
   <button type="button"
           @click.prevent.stop="emit('star', article)"
-          :title="article.is_starred ? '取消收藏 (s)' : '收藏 (s)'"
+          :title="article.is_starred ? $t('article.unstarTooltip') : $t('article.starTooltip')"
           :class="['p-1 rounded transition hover:bg-gray-100 dark:hover:bg-neutral-800',
                    article.is_starred ? 'text-amber-400' : 'text-gray-400 hover:text-amber-400']">
     <i :class="article.is_starred ? 'ph ph-star-fill' : 'ph ph-star'"></i>
   </button>
   <button type="button"
           @click.prevent.stop="emit('toggle-read', article)"
-          :title="article.is_read ? '标记为未读 (m)' : '标记为已读 (m)'"
+          :title="article.is_read ? $t('article.markUnreadTooltip') : $t('article.markReadTooltip')"
           :class="['p-1 rounded transition hover:bg-gray-100 dark:hover:bg-neutral-800',
-                   article.is_read ? 'text-gray-400 hover:text-blue-500' : 'text-blue-500']">
+                   article.is_read ? 'text-gray-400 hover:text-brand-500' : 'text-brand-500']">
     <i :class="article.is_read ? 'ph ph-envelope' : 'ph ph-envelope-open'"></i>
   </button>
 </template>

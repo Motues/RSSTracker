@@ -1,4 +1,5 @@
 import { ref, computed } from 'vue'
+import { t } from '../i18n'
 
 const STORAGE_KEY = 'rss_theme'
 const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -33,7 +34,9 @@ function cycleTheme() {
   setTheme(order[theme.value] || 'dark')
 }
 
-const themeLabel = computed(() => ({ light: '亮色', dark: '暗色', system: '跟随系统' }[theme.value] || '跟随系统'))
+const themeLabel = computed(() =>
+  ({ light: t('theme.light'), dark: t('theme.dark'), system: t('theme.system') }[theme.value] || t('theme.system'))
+)
 const themeIcon = computed(() => ({ light: 'ph-sun', dark: 'ph-moon', system: 'ph-circle-half' }[theme.value] || 'ph-circle-half'))
 
 media.addEventListener('change', () => {

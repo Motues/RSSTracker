@@ -7,9 +7,9 @@
     <!-- 标题模式：只有一行标题 -->
     <template v-if="viewMode === 'title'">
       <span class="flex items-center gap-2 min-w-0">
-        <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-blue-500 shrink-0"></i>
+        <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-brand-500 shrink-0"></i>
         <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-neutral-500' : 'text-gray-800 dark:text-neutral-100 font-medium']">
-          {{ article.title || '(无标题)' }}
+          {{ article.title || $t('article.untitled') }}
         </span>
       </span>
       <span class="text-xs text-gray-400 shrink-0">{{ relativeTime(article.pub_date) }}</span>
@@ -18,13 +18,13 @@
     <!-- 紧凑模式：单行 + 订阅源 -->
     <template v-else-if="viewMode === 'compact'">
       <div class="flex items-center gap-3 min-w-0 flex-1">
-        <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-blue-500 shrink-0"></i>
+        <i v-if="!article.is_read" class="ph ph-circle text-[8px] text-brand-500 shrink-0"></i>
         <span :class="['truncate text-sm', article.is_read ? 'text-gray-500 dark:text-neutral-500' : 'text-gray-800 dark:text-neutral-100 font-medium']">
-          {{ article.title || '(无标题)' }}
+          {{ article.title || $t('article.untitled') }}
         </span>
       </div>
       <div class="flex items-center gap-3 shrink-0 text-xs text-gray-400">
-        <span v-if="showFeed" class="hidden sm:inline max-w-[140px] truncate">{{ article.feed_title }}</span>
+        <span v-if="showFeed" class="hidden sm:inline max-w-[140px] truncate">{{ article.feed_title || $t('article.unknownFeed') }}</span>
         <span class="whitespace-nowrap">{{ relativeTime(article.pub_date) }}</span>
         <ActionButtons :article="article" @star="emit('star', $event)" @toggle-read="emit('toggle-read', $event)" />
       </div>
@@ -35,7 +35,7 @@
       <div class="flex flex-col md:flex-row md:justify-between md:items-start mb-2 gap-1">
         <h3 :class="['text-base md:text-lg font-bold leading-snug min-w-0', article.is_read ? 'text-gray-500 dark:text-neutral-400' : 'text-gray-800 dark:text-neutral-100']">
           <i v-if="article.is_starred" class="ph ph-star-fill text-amber-400 mr-1"></i>
-          {{ article.title || '(无标题)' }}
+          {{ article.title || $t('article.untitled') }}
         </h3>
         <span class="text-xs text-gray-400 whitespace-nowrap">{{ relativeTime(article.pub_date) }}</span>
       </div>
@@ -46,12 +46,12 @@
 
       <div class="flex justify-between items-center gap-2 text-xs text-gray-400">
         <span v-if="showFeed" class="truncate max-w-[45%]">
-          <i class="ph ph-rss mr-1"></i>{{ article.feed_title }}
+          <i class="ph ph-rss mr-1"></i>{{ article.feed_title || $t('article.unknownFeed') }}
         </span>
         <div class="flex items-center gap-1 ml-auto">
           <ActionButtons :article="article" @star="emit('star', $event)" @toggle-read="emit('toggle-read', $event)" />
-          <span class="flex items-center text-blue-500 ml-1">
-            阅读 <i class="ph ph-arrow-square-out ml-1"></i>
+          <span class="flex items-center text-brand-500 ml-1">
+            {{ $t('article.read') }} <i class="ph ph-arrow-square-out ml-1"></i>
           </span>
         </div>
       </div>
@@ -81,9 +81,9 @@ const cardClass = computed(() => {
     props.viewMode === 'compact' ? 'items-center justify-between px-3 py-2 gap-2' : '',
     props.viewMode === 'card' ? 'flex-col p-4' : '',
     'bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-800',
-    'hover:border-blue-300 dark:hover:border-blue-600',
+    'hover:border-brand-300 dark:hover:border-brand-600',
     props.article.is_read ? 'opacity-70' : '',
-    props.viewMode === 'card' && !props.article.is_read ? 'border-l-4 border-l-blue-500' : '',
+    props.viewMode === 'card' && !props.article.is_read ? 'border-l-4 border-l-brand-500' : '',
     props.selected ? 'article-selected' : '',
   ]
   return base.join(' ')

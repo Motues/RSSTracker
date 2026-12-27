@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <!-- 不向外部网站发送 Referer，避免暴露本站地址 -->
   <meta name="referrer" content="no-referrer">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <title>RSS Reader</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">
+  <title>RSS Tracker</title>
   <script>
     // 尽早应用主题，避免刷新时闪白
     (function () {
       try {
+        var locale = localStorage.getItem('rss_locale')
+        if (locale) document.documentElement.lang = locale
         var theme = localStorage.getItem('rss_theme') || 'system'
         var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.classList.toggle('dark', dark)

@@ -7,7 +7,7 @@
              :selected-feed-id="prefs.selectedFeedId"
              :selected-folder-id="prefs.selectedFolderId"
              :starred-only="prefs.starredOnly"
-             :status-panel-active="false"
+             :status-panel-active="showStatusPanel"
              :counts="counts"
              :select-mode="selectMode"
              :selected-ids="selectedIds"
@@ -65,16 +65,16 @@
           <div class="flex items-start gap-3">
             <i class="ph ph-lightbulb text-amber-500 text-xl shrink-0 mt-0.5"></i>
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium text-amber-800 dark:text-amber-200 mb-1">检测到可能的新订阅链接</p>
-              <p class="text-xs text-amber-600 dark:text-amber-300 truncate mb-1">原始链接：<span class="line-through">{{ activeSuggestion.url }}</span></p>
-              <p class="text-xs text-amber-700 dark:text-amber-200 truncate">建议替换：<span class="font-mono">{{ activeSuggestion.suggested_url }}</span></p>
+              <p class="text-sm font-medium text-amber-800 dark:text-amber-200 mb-1">{{ $t('dashboard.suggestion.title') }}</p>
+              <p class="text-xs text-amber-600 dark:text-amber-300 truncate mb-1">{{ $t('dashboard.suggestion.original') }}<span class="line-through">{{ activeSuggestion.url }}</span></p>
+              <p class="text-xs text-amber-700 dark:text-amber-200 truncate">{{ $t('dashboard.suggestion.suggested') }}<span class="font-mono">{{ activeSuggestion.suggested_url }}</span></p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <button class="px-3 py-1.5 text-xs font-medium bg-amber-500 text-white rounded-md hover:bg-amber-600 flex items-center gap-1"
                       :disabled="applyingSuggest" @click="applySuggestion(activeSuggestion.id)">
-                <i :class="['ph', applyingSuggest ? 'ph-spinner animate-spin' : 'ph-check-circle']"></i>一键替换
+                <i :class="['ph', applyingSuggest ? 'ph-spinner animate-spin' : 'ph-check-circle']"></i>{{ $t('dashboard.suggestion.apply') }}
               </button>
-              <button class="text-amber-400 hover:text-amber-600 p-1" title="忽略" @click="dismissSuggestion(activeSuggestion.id)">
+              <button class="text-amber-400 hover:text-amber-600 p-1" :title="$t('dashboard.suggestion.dismiss')" :aria-label="$t('dashboard.suggestion.dismiss')" @click="dismissSuggestion(activeSuggestion.id)">
                 <i class="ph ph-x"></i>
               </button>
             </div>
@@ -107,7 +107,7 @@
     <EditFeedModal :open="showEditModal" :feed="editingFeed" :folders="folders" :loading="editLoading"
                    @close="showEditModal = false" @save="saveFeed" @apply-suggest="applySuggestion" />
 
-    <FolderPromptModal :open="showFolderModal" :title="folderModalMode === 'rename' ? '重命名分组' : '新建分组'"
+    <FolderPromptModal :open="showFolderModal" :title="folderModalMode === 'rename' ? $t('folderModal.renameTitle') : $t('folderModal.createTitle')"
                        :initial="folderModalTarget ? folderModalTarget.name : ''"
                        :loading="folderSaving"
                        @close="showFolderModal = false" @submit="saveFolder" />
@@ -133,11 +133,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, downloadOpml, errMsg } from '../api'
+import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, downloadOpml, apiMessage, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
 import { useUiState } from '../composables/useUiState'
 import { useKeyboard } from '../composables/useKeyboard'
 import { openExternal } from '../utils/format'
+import { t } from '../i18n'
 
 import Sidebar from '../components/Sidebar.vue'
 import AppHeader from '../components/AppHeader.vue'
@@ -201,26 +202,26 @@ const keywordInput = ref(prefs.keyword)
 
 // ---------- 集合 / 标题 ----------
 const currentTitle = computed(() => {
-  if (prefs.starredOnly) return '收藏'
+  if (prefs.starredOnly) return t('common.starred')
   if (prefs.selectedFolderId) {
     const folder = folders.value.find(f => f.id === prefs.selectedFolderId)
-    return folder ? folder.name : '分组'
+    return folder ? folder.name : t('dashboard.title.folder')
   }
   if (prefs.selectedFeedId) {
     const feed = feeds.value.find(f => f.id === prefs.selectedFeedId)
-    return feed ? (feed.display_title || feed.title || feed.url) : '未知订阅源'
+    return feed ? (feed.display_title || feed.title || feed.url) : t('dashboard.title.unknownFeed')
   }
-  return '全部文章'
+  return t('dashboard.title.allArticles')
 })
 
 const resultInfo = computed(() => {
-  const parts = [`共 ${total.value} 篇`]
-  if (prefs.keyword) parts.push(`匹配「${prefs.keyword}」`)
-  if (prefs.filterStatus === 'unread') parts.push('仅未读')
-  else if (prefs.filterStatus === 'read') parts.push('仅已读')
-  if (prefs.starredOnly) parts.push('仅收藏')
-  const rangeLabel = { today: '今天', '3d': '近 3 天', '7d': '近 7 天' }[prefs.timeRange]
-  if (rangeLabel) parts.push(rangeLabel)
+  const parts = [t('dashboard.result.total', { count: total.value })]
+  if (prefs.keyword) parts.push(t('dashboard.result.keyword', { keyword: prefs.keyword }))
+  if (prefs.filterStatus === 'unread') parts.push(t('dashboard.result.unreadOnly'))
+  else if (prefs.filterStatus === 'read') parts.push(t('dashboard.result.readOnly'))
+  if (prefs.starredOnly) parts.push(t('dashboard.result.starredOnly'))
+  const rangeKey = { today: 'timeRange.today', '3d': 'timeRange.3d', '7d': 'timeRange.7d' }[prefs.timeRange]
+  if (rangeKey) parts.push(t(rangeKey))
   return parts.join(' · ')
 })
 
@@ -267,7 +268,7 @@ const loadStatus = async () => {
       statusSummary.value = res.data.data.summary
     }
   } catch (e) {
-    if (showStatusPanel.value) toast.error(errMsg(e, '读取状态失败'))
+    if (showStatusPanel.value) toast.error(errMsg(e, t('toast.loadStatusFailed')))
   } finally {
     statusLoading.value = false
   }
@@ -344,7 +345,7 @@ const loadArticles = async () => {
       if (containerRef.value) containerRef.value.scrollTop = getScroll(scrollKey.value)
     }
   } catch (e) {
-    toast.error(errMsg(e, '加载文章失败'))
+    toast.error(errMsg(e, t('toast.loadArticlesFailed')))
   } finally {
     articlesLoading.value = false
   }
@@ -475,7 +476,7 @@ const toggleRead = async article => {
     else await articlesApi.markUnread(article.id)
     if (!nextRead && prefs.filterStatus === 'read') loadArticles()
   } catch (e) {
-    toast.error(errMsg(e, '更新阅读状态失败'))
+    toast.error(errMsg(e, t('toast.updateReadFailed')))
   } finally {
     pendingWrites--
   }
@@ -493,15 +494,15 @@ const toggleStar = async article => {
     if (prefs.starredOnly && !nextStarred) loadArticles()
   } catch (e) {
     article.is_starred = !nextStarred
-    toast.error(errMsg(e, '收藏失败'))
+    toast.error(errMsg(e, t('toast.starFailed')))
   }
 }
 
 const markAllRead = async () => {
   const ok = await toast.confirm({
-    title: '标记全部已读',
-    message: '将把当前筛选范围内的所有未读文章标记为已读，确定继续？',
-    confirmText: '标记已读',
+    title: t('dashboard.confirm.markAllRead.title'),
+    message: t('dashboard.confirm.markAllRead.message'),
+    confirmText: t('dashboard.confirm.markAllRead.confirm'),
   })
   if (!ok) return
 
@@ -512,11 +513,11 @@ const markAllRead = async () => {
     delete params.group
     delete params.cursor
     const res = await articlesApi.markAllRead(params)
-    toast.success(res.data.message || '已标记为已读')
+    toast.success(apiMessage(res.data, 'api.article.markedRead', { count: res.data.data?.affected ?? 0 }))
     articles.value.forEach(article => { article.is_read = true })
     await reloadAll()
   } catch (e) {
-    toast.error(errMsg(e, '操作失败'))
+    toast.error(errMsg(e, t('toast.operationFailed')))
   }
 }
 
@@ -525,14 +526,14 @@ const addFeed = async url => {
   addLoading.value = true
   try {
     const res = await feedsApi.add(url)
-    toast.success(res.data.message || '订阅添加成功')
+    toast.success(apiMessage(res.data, 'api.feed.added'))
     showAddModal.value = false
     await reloadAll()
     if (res.data.data?.id) {
       selectFeed(res.data.data.id)
     }
   } catch (e) {
-    toast.error(errMsg(e, '添加失败'))
+    toast.error(errMsg(e, t('toast.addFailed')))
   } finally {
     addLoading.value = false
   }
@@ -556,11 +557,11 @@ const saveFeed = async payload => {
       await feedsApi.batch({ action: 'move', ids: [payload.id], move_to: payload.folder_id })
     }
 
-    toast.success('保存成功')
+    toast.success(t('toast.saved'))
     showEditModal.value = false
     await reloadAll()
   } catch (e) {
-    toast.error(errMsg(e, '保存失败'))
+    toast.error(errMsg(e, t('toast.saveFailed')))
   } finally {
     editLoading.value = false
   }
@@ -569,21 +570,21 @@ const saveFeed = async payload => {
 const deleteFeed = async feed => {
   const name = feed.display_title || feed.title || feed.url
   const ok = await toast.confirm({
-    title: '删除订阅',
-    message: `确定删除「${name}」吗？该订阅下的所有文章都会一并删除，且不可恢复。`,
-    confirmText: '删除',
+    title: t('dashboard.confirm.deleteFeed.title'),
+    message: t('dashboard.confirm.deleteFeed.message', { name }),
+    confirmText: t('dashboard.confirm.deleteFeed.confirm'),
     danger: true,
   })
   if (!ok) return
 
   try {
     await feedsApi.remove(feed.id)
-    toast.success('订阅已删除')
+    toast.success(t('toast.feedDeleted'))
     showStatusPanel.value = false
     await reloadAll()
     await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '删除失败'))
+    toast.error(errMsg(e, t('toast.deleteFailed')))
   }
 }
 
@@ -591,11 +592,11 @@ const refreshFeed = async id => {
   try {
     const res = await feedsApi.batch({ action: 'refresh', ids: [id] })
     const summary = res.data.data?.summary
-    toast.success(summary ? `刷新完成：新增 ${summary.new_articles} 篇` : '刷新完成')
+    toast.success(summary ? t('toast.refreshDone', { count: summary.new_articles }) : apiMessage(res.data, 'api.feed.refreshed'))
     await reloadAll()
     await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '刷新失败'))
+    toast.error(errMsg(e, t('toast.refreshFailed')))
   }
 }
 
@@ -605,16 +606,20 @@ const refreshAll = async () => {
     const res = await maintenanceApi.fetchAll()
     const summary = res.data.data
     if (summary && summary.total) {
-      let message = `${res.data.message}：成功 ${summary.succeeded}，失败 ${summary.failed}，新增 ${summary.new_articles} 篇`
-      if (summary.skipped_old > 0) message += `（跳过 ${summary.skipped_old} 篇超期或已删除）`
+      let message = apiMessage(res.data, summary.timed_out ? 'api.fetch.timedOut' : 'api.fetch.completed', {
+        succeeded: summary.succeeded,
+        failed: summary.failed,
+        new_articles: summary.new_articles,
+      })
+      if (summary.skipped_old > 0) message += t('api.fetch.skipped', { count: summary.skipped_old })
       summary.failed > 0 ? toast.warn(message) : toast.success(message)
     } else {
-      toast.info(res.data.message || '暂无订阅源')
+      toast.info(apiMessage(res.data, 'api.fetch.noFeeds'))
     }
     await reloadAll()
     if (showStatusPanel.value) await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '更新失败'))
+    toast.error(errMsg(e, t('toast.updateFailed')))
   } finally {
     refreshing.value = false
   }
@@ -630,12 +635,12 @@ const applySuggestion = async id => {
   applyingSuggest.value = true
   try {
     const res = await feedsApi.applySuggest(id)
-    toast.success(res.data.message || '已替换链接')
+    toast.success(apiMessage(res.data, 'api.feed.suggestApplied'))
     dismissedSuggestions.value.delete(id)
     await reloadAll()
     await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '替换失败'))
+    toast.error(errMsg(e, t('toast.replaceFailed')))
   } finally {
     applyingSuggest.value = false
   }
@@ -651,7 +656,7 @@ const loadSettings = async () => {
     const res = await settingsApi.get()
     if (res.data.code === 200) settingsData.value = res.data.data
   } catch (e) {
-    if (showSettingsPanel.value) toast.error(errMsg(e, '读取设置失败'))
+    if (showSettingsPanel.value) toast.error(errMsg(e, t('toast.loadSettingsFailed')))
   }
 }
 
@@ -666,11 +671,11 @@ const saveSettings = async payload => {
   settingsSaving.value = true
   try {
     const res = await settingsApi.update(payload)
-    toast.success(res.data.message || '设置已保存')
+    toast.success(apiMessage(res.data, res.data.data?.rescheduled ? 'api.settings.savedRescheduled' : 'api.settings.saved'))
     showSettingsPanel.value = false
     await loadSettings()
   } catch (e) {
-    toast.error(errMsg(e, '保存设置失败'))
+    toast.error(errMsg(e, t('toast.saveSettingsFailed')))
   } finally {
     settingsSaving.value = false
   }
@@ -681,15 +686,18 @@ const cleanup = async ({ days, scope } = {}) => {
   const retentionScope = scope ?? settingsData.value?.settings?.retention_scope ?? 'read'
 
   if (!retentionDays) {
-    toast.warn('保留天数为 0（不自动清理），请先设置保留天数再清理')
+    toast.warn(t('toast.cleanupNoRetention'))
     return
   }
 
-  const scopeLabel = retentionScope === 'all' ? '所有超过' : '已读且超过'
+  const scopeText = t(
+    retentionScope === 'all' ? 'dashboard.confirm.cleanup.scopeAll' : 'dashboard.confirm.cleanup.scopeRead',
+    { count: retentionDays },
+  )
   const ok = await toast.confirm({
-    title: '清理历史文章',
-    message: `将删除「${scopeLabel} ${retentionDays} 天」的文章（收藏不会被删除）。删除后再次更新不会把它们加回来，确定继续？`,
-    confirmText: '开始清理',
+    title: t('dashboard.confirm.cleanup.title'),
+    message: t('dashboard.confirm.cleanup.message', { scope: scopeText }),
+    confirmText: t('dashboard.confirm.cleanup.confirm'),
     danger: true,
   })
   if (!ok) return
@@ -697,11 +705,12 @@ const cleanup = async ({ days, scope } = {}) => {
   cleaning.value = true
   try {
     const res = await maintenanceApi.cleanup(retentionDays, retentionScope)
-    toast.success(res.data.message || '清理完成')
+    const deleted = res.data.data?.deleted ?? 0
+    toast.success(apiMessage(res.data, deleted > 0 ? 'api.cleanup.done' : 'api.cleanup.none', { count: deleted }))
     await reloadAll()
     await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '清理失败'))
+    toast.error(errMsg(e, t('toast.cleanupFailed')))
   } finally {
     cleaning.value = false
   }
@@ -725,16 +734,16 @@ const saveFolder = async name => {
   try {
     if (folderModalMode.value === 'rename' && folderModalTarget.value) {
       await foldersApi.update(folderModalTarget.value.id, { name })
-      toast.success('分组已重命名')
+      toast.success(t('toast.folderRenamed'))
     } else {
       await foldersApi.create(name)
-      toast.success('分组已创建')
+      toast.success(t('toast.folderCreated'))
     }
     showFolderModal.value = false
     await loadFolders()
     await loadFeeds()
   } catch (e) {
-    toast.error(errMsg(e, '保存失败'))
+    toast.error(errMsg(e, t('toast.saveFailed')))
   } finally {
     folderSaving.value = false
   }
@@ -743,21 +752,21 @@ const saveFolder = async name => {
 const deleteFolder = async folder => {
   const feedCount = feeds.value.filter(feed => feed.folder_id === folder.id).length
   const ok = await toast.confirm({
-    title: '删除分组',
+    title: t('dashboard.confirm.deleteFolder.title'),
     message: feedCount > 0
-      ? `分组「${folder.name}」将被删除，其中 ${feedCount} 个订阅会移到「未分组」（订阅本身不会被删除）。`
-      : `确定删除空分组「${folder.name}」吗？`,
-    confirmText: '删除分组',
+      ? t('dashboard.confirm.deleteFolder.messageWithFeeds', { name: folder.name, count: feedCount })
+      : t('dashboard.confirm.deleteFolder.messageEmpty', { name: folder.name }),
+    confirmText: t('dashboard.confirm.deleteFolder.confirm'),
     danger: true,
   })
   if (!ok) return
 
   try {
     await foldersApi.remove(folder.id)
-    toast.success('分组已删除')
+    toast.success(t('toast.folderDeleted'))
     await reloadAll()
   } catch (e) {
-    toast.error(errMsg(e, '删除失败'))
+    toast.error(errMsg(e, t('toast.deleteFailed')))
   }
 }
 
@@ -773,7 +782,7 @@ const moveFolder = async ({ id, direction }) => {
     await foldersApi.reorder(next)
     await loadFolders()
   } catch (e) {
-    toast.error(errMsg(e, '调整顺序失败'))
+    toast.error(errMsg(e, t('toast.orderFailed')))
   }
 }
 
@@ -806,7 +815,7 @@ const selectAllFeeds = ids => {
 
 const runBatch = async ({ action, move_to }) => {
   if (!selectedIds.value.length) {
-    toast.warn('请先选择订阅')
+    toast.warn(t('toast.selectFeedsFirst'))
     return
   }
 
@@ -814,9 +823,9 @@ const runBatch = async ({ action, move_to }) => {
 
   if (action === 'delete') {
     const ok = await toast.confirm({
-      title: '批量删除订阅',
-      message: `将删除 ${ids.length} 个订阅及其全部文章，且不可恢复。`,
-      confirmText: '删除',
+      title: t('dashboard.confirm.batchDelete.title'),
+      message: t('dashboard.confirm.batchDelete.message', { count: ids.length }),
+      confirmText: t('dashboard.confirm.batchDelete.confirm'),
       danger: true,
     })
     if (!ok) return
@@ -825,14 +834,22 @@ const runBatch = async ({ action, move_to }) => {
   try {
     const res = await feedsApi.batch({ action, ids, move_to })
     const summary = res.data.data?.summary
-    let message = res.data.message || '操作完成'
-    if (summary) message += `：新增 ${summary.new_articles} 篇`
+    const affected = res.data.data?.affected ?? ids.length
+    const fallbackByAction = {
+      delete: ['api.feed.batchDeleted', { count: affected }],
+      mark_read: ['api.article.markedRead', { count: affected }],
+      refresh: ['api.feed.refreshed', {}],
+      move: ['api.feed.moved', { count: affected }],
+    }
+    const [fallbackKey, fallbackParams] = fallbackByAction[action] || ['toast.operationDone', {}]
+    let message = apiMessage(res.data, fallbackKey, fallbackParams)
+    if (summary && action === 'refresh') message = t('toast.refreshDone', { count: summary.new_articles })
     toast.success(message)
     if (action === 'delete') toggleSelectMode()
     await reloadAll()
     if (showStatusPanel.value) await loadStatus()
   } catch (e) {
-    toast.error(errMsg(e, '操作失败'))
+    toast.error(errMsg(e, t('toast.operationFailed')))
   }
 }
 
@@ -841,7 +858,7 @@ const saveOrder = async items => {
     await feedsApi.reorder(items)
     await loadFeeds()
   } catch (e) {
-    toast.error(errMsg(e, '保存顺序失败'))
+    toast.error(errMsg(e, t('toast.orderSaveFailed')))
     await loadFeeds()
   }
 }
@@ -852,24 +869,32 @@ const importOpml = async file => {
   formData.append('file', file)
   try {
     const res = await feedsApi.importOpml(formData)
-    toast.success(res.data.message || '导入完成')
+    toast.success(apiMessage(res.data, 'api.opml.imported', {
+      imported: res.data.data?.imported ?? 0,
+      skipped: res.data.data?.skipped ?? 0,
+      new_folders: res.data.data?.new_folders ?? 0,
+    }))
     await reloadAll()
   } catch (e) {
-    toast.error(errMsg(e, '导入失败'))
+    toast.error(errMsg(e, t('toast.importFailed')))
   }
 }
 
 const exportOpml = async () => {
   try {
     await downloadOpml()
-    toast.success('已导出 OPML')
+    toast.success(t('toast.opmlExported'))
   } catch (e) {
-    toast.error(errMsg(e, '导出失败'))
+    toast.error(errMsg(e, t('toast.exportFailed')))
   }
 }
 
 const logout = async () => {
-  const ok = await toast.confirm({ title: '退出登录', message: '确定要退出当前账号吗？', confirmText: '退出' })
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.logout.title'),
+    message: t('dashboard.confirm.logout.message'),
+    confirmText: t('dashboard.confirm.logout.confirm'),
+  })
   if (!ok) return
   localStorage.removeItem('rss_token')
   router.push('/login')

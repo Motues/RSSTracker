@@ -1,133 +1,163 @@
 <template>
-  <BaseModal :open="open" title="设置" size="lg" @close="emit('close')">
-    <div v-if="!data" class="flex items-center justify-center py-10 text-gray-400">
-      <i class="ph ph-spinner animate-spin text-2xl mr-2"></i>正在读取设置…
+  <BaseModal :open="open" :title="$t('settings.title')" :subtitle="$t('settings.subtitle')" size="xl" @close="emit('close')">
+    <template #icon>
+      <i class="ph ph-sliders-horizontal text-lg"></i>
+    </template>
+
+    <div v-if="!data" class="flex flex-col items-center justify-center gap-3 py-12 text-gray-400">
+      <i class="ph ph-spinner animate-spin text-2xl"></i>
+      <span class="text-sm">{{ $t('settings.loading') }}</span>
     </div>
 
-    <div v-else class="space-y-6">
-      <!-- 历史文章保留 -->
-      <section class="space-y-3">
-        <div class="flex items-center gap-2">
-          <i class="ph ph-broom text-lg text-blue-600 dark:text-blue-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">历史文章保留</h4>
-        </div>
-
-        <div>
-          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">保留天数</label>
-          <div class="flex flex-wrap gap-1.5 mb-2">
-            <button v-for="preset in retentionPresets" :key="preset.days"
-                    :class="chipClass(form.retention_days === preset.days)"
-                    @click="form.retention_days = preset.days">
-              {{ preset.label }}
-            </button>
+    <div v-else class="space-y-3 sm:space-y-4">
+      <section class="flex flex-col gap-3 rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-center gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+            <i class="ph ph-globe text-lg"></i>
           </div>
-          <div class="flex items-center gap-2">
-            <input v-model.number="form.retention_days" type="number" min="0" :max="limits.max_retention_days"
-                   class="input-field w-28">
-            <span class="text-xs text-gray-500 dark:text-neutral-400">
-              天（0 = 不自动清理，最长 {{ limits.max_retention_days }} 天）
-            </span>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('common.interfaceLanguage') }}</h4>
+            <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('common.interfaceLanguageHint') }}</p>
           </div>
         </div>
-
-        <div>
-          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">清理范围</label>
-          <div class="space-y-1.5">
-            <label v-for="option in scopeOptions" :key="option.value"
-                   class="flex items-start gap-2 p-2 rounded-md border cursor-pointer transition
-                          border-gray-200 dark:border-neutral-800 hover:bg-gray-50 dark:hover:bg-neutral-800/40">
-              <input v-model="form.retention_scope" type="radio" :value="option.value" class="mt-0.5 accent-blue-600">
-              <span class="text-xs">
-                <span class="font-medium text-gray-700 dark:text-neutral-200">{{ option.label }}</span>
-                <span class="block text-gray-400">{{ option.hint }}</span>
-              </span>
-            </label>
-          </div>
-        </div>
-
-        <div class="p-3 rounded-md bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800">
-          <p class="text-[11px] text-blue-700 dark:text-blue-300 leading-relaxed">
-            清理会在后台定时执行；删除掉的条目会被记下来，<b>再次更新时不会重新写回</b>，
-            也不会重新变成未读。收藏的文章永远不删。
-          </p>
-          <button class="mt-2 text-[11px] px-2 py-1 rounded border border-blue-300 text-blue-700 hover:bg-blue-100
-                         dark:border-blue-600 dark:text-blue-200 dark:hover:bg-blue-900/40 flex items-center gap-1"
-                  :disabled="cleaning"
-                  @click="emit('cleanup', { days: form.retention_days, scope: form.retention_scope })">
-            <i :class="['ph', cleaning ? 'ph-spinner animate-spin' : 'ph-broom']"></i>按当前设置立即清理
-          </button>
-        </div>
+        <LocaleSwitcher variant="segmented" />
       </section>
 
-      <!-- 抓取 -->
-      <section class="space-y-3">
-        <div class="flex items-center gap-2">
-          <i class="ph ph-arrows-clockwise text-lg text-emerald-600 dark:text-emerald-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">抓取</h4>
-        </div>
-
-        <div>
-          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">并发数</label>
-          <div class="flex items-center gap-2 flex-wrap">
-            <input v-model.number="form.fetch_concurrency" type="number"
-                   :min="limits.min_concurrency" :max="limits.max_concurrency" class="input-field w-24">
-            <span class="text-xs text-gray-500 dark:text-neutral-400">
-              （{{ limits.min_concurrency }} - {{ limits.max_concurrency }}）
-            </span>
-            <button class="text-[11px] px-2 py-1 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50
-                           dark:border-emerald-600 dark:text-emerald-300 dark:hover:bg-emerald-900/30"
-                    @click="form.fetch_concurrency = data.recommended_concurrency">
-              用建议值 {{ data.recommended_concurrency }}
-            </button>
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <!-- 历史文章保留 -->
+        <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+          <div class="flex items-start gap-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+              <i class="ph ph-broom text-lg"></i>
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.retention.title') }}</h4>
+              <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.retention.description') }}</p>
+            </div>
           </div>
-          <p class="mt-1.5 text-[11px] text-gray-400">建议依据：{{ data.recommend_reason }}</p>
-        </div>
 
-        <div>
-          <label class="block text-xs text-gray-500 dark:text-neutral-400 mb-1.5">抓取间隔</label>
-          <div class="flex flex-wrap gap-1.5 mb-2">
-            <button v-for="preset in intervalPresets" :key="preset"
-                    :class="chipClass(form.fetch_interval === preset)"
-                    @click="form.fetch_interval = preset">
-              {{ preset }}
-            </button>
+          <div class="mt-3 space-y-3">
+            <div>
+              <label class="field-label mb-1.5" for="retention-days">{{ $t('settings.retention.days') }}</label>
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="preset in retentionPresets" :key="preset.days" type="button" :class="chipClass(form.retention_days === preset.days)" @click="form.retention_days = preset.days">
+                  {{ preset.label }}
+                </button>
+              </div>
+              <div class="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <div class="relative w-28 shrink-0">
+                  <input id="retention-days" v-model.number="form.retention_days" type="number" min="0" :max="limits.max_retention_days" class="input-field w-full pr-8">
+                  <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400 dark:text-neutral-500">{{ $t('settings.retention.daysUnit') }}</span>
+                </div>
+                <p class="text-[11px] text-gray-400 dark:text-neutral-500">{{ $t('settings.retention.daysHint', { max: limits.max_retention_days }) }}</p>
+              </div>
+            </div>
+
+            <div>
+              <span class="field-label mb-1.5">{{ $t('settings.retention.scope') }}</span>
+              <div class="space-y-1.5">
+                <label v-for="option in scopeOptions" :key="option.value" :class="scopeClass(option.value)">
+                  <input v-model="form.retention_scope" type="radio" :value="option.value" class="sr-only">
+                  <span :class="['mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 transition-colors', form.retention_scope === option.value ? 'border-brand-500 dark:border-brand-400' : 'border-gray-300 dark:border-neutral-600']">
+                    <span v-if="form.retention_scope === option.value" class="h-2 w-2 rounded-full bg-brand-500 dark:bg-brand-400"></span>
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-xs font-medium text-gray-700 dark:text-neutral-200">{{ option.title }}</span>
+                    <span class="mt-0.5 block text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ option.hint }}</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div class="rounded-xl border border-brand-100 bg-brand-50/70 p-2.5 dark:border-brand-500/20 dark:bg-brand-500/5">
+              <p class="flex gap-2 text-[11px] leading-relaxed text-brand-700 dark:text-brand-300">
+                <i class="ph ph-info mt-0.5 shrink-0 text-sm"></i>
+                <span>{{ $t('settings.retention.infoPrefix') }}<b>{{ $t('settings.retention.infoStrong') }}</b>{{ $t('settings.retention.infoSuffix') }}</span>
+              </p>
+              <button type="button" class="mt-2 inline-flex h-7 items-center gap-1.5 rounded-lg border border-brand-200 bg-white/80 px-2.5 text-[11px] font-medium text-brand-700 transition-colors hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200 dark:hover:bg-brand-500/20"
+                      :disabled="cleaning" @click="emit('cleanup', { days: form.retention_days, scope: form.retention_scope })">
+                <i :class="['ph', cleaning ? 'ph-spinner animate-spin' : 'ph-broom']"></i>{{ $t('settings.retention.cleanupNow') }}
+              </button>
+            </div>
           </div>
-          <input v-model.trim="form.fetch_interval" class="input-field w-40" placeholder="8h 或 @every 8h">
-          <p class="mt-1.5 text-[11px] text-gray-400">
-            支持 30m / 8h / @every 8h / 标准 cron（如 0 */6 * * *），最小 {{ limits.min_interval_minutes }} 分钟
-          </p>
-        </div>
-      </section>
+        </section>
+
+        <!-- 抓取 -->
+        <section class="flex flex-col rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+          <div class="flex items-start gap-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20">
+              <i class="ph ph-arrows-clockwise text-lg"></i>
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.fetch.title') }}</h4>
+              <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.fetch.description') }}</p>
+            </div>
+          </div>
+
+          <div class="mt-3 flex flex-1 flex-col gap-3">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <label class="field-label" for="fetch-concurrency">{{ $t('settings.fetch.concurrency') }}</label>
+                <button type="button" class="text-[11px] font-medium text-emerald-600 hover:underline dark:text-emerald-300" @click="form.fetch_concurrency = data.recommended_concurrency">
+                  {{ $t('settings.fetch.useRecommended', { value: data.recommended_concurrency }) }}
+                </button>
+              </div>
+              <div class="mt-1.5 flex items-center gap-2">
+                <input id="fetch-concurrency" v-model.number="form.fetch_concurrency" type="number" :min="limits.min_concurrency" :max="limits.max_concurrency" class="input-field w-24">
+                <span class="text-xs text-gray-400 dark:text-neutral-500">{{ $t('settings.fetch.range', { min: limits.min_concurrency, max: limits.max_concurrency }) }}</span>
+              </div>
+              <p class="mt-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.fetch.reason', { reason: recommendationReasons }) }}</p>
+            </div>
+
+            <div>
+              <label class="field-label mb-1.5" for="fetch-interval">{{ $t('settings.fetch.interval') }}</label>
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="preset in intervalPresets" :key="preset" type="button" :class="chipClass(form.fetch_interval === preset)" @click="form.fetch_interval = preset">{{ preset }}</button>
+              </div>
+              <input id="fetch-interval" v-model.trim="form.fetch_interval" class="input-field mt-2 w-full sm:w-48" :placeholder="$t('settings.fetch.intervalPlaceholder')">
+              <p class="mt-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">
+                {{ $t('settings.fetch.intervalHint', { min: limits.min_interval_minutes }) }}
+              </p>
+            </div>
+
+            <div class="mt-auto flex items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 text-[11px] leading-relaxed text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/5 dark:text-emerald-300">
+              <i class="ph ph-lightning mt-0.5 shrink-0"></i>
+              <span>{{ $t('settings.fetch.note') }}</span>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <!-- 服务器信息 -->
-      <section class="space-y-3">
-        <div class="flex items-center gap-2">
-          <i class="ph ph-cpu text-lg text-gray-500 dark:text-neutral-400"></i>
-          <h4 class="text-sm font-bold text-gray-800 dark:text-neutral-100">服务器检测</h4>
+      <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+        <div class="flex items-center gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-neutral-800 dark:text-neutral-400 dark:ring-neutral-700">
+            <i class="ph ph-cpu text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.server.title') }}</h4>
+            <p class="mt-0.5 text-xs text-gray-400 dark:text-neutral-500">{{ $t('settings.server.description') }}</p>
+          </div>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <div v-for="item in serverCards" :key="item.label"
-               class="p-2.5 rounded-lg bg-gray-50 dark:bg-neutral-950 border border-gray-200 dark:border-neutral-800">
-            <p class="text-[11px] text-gray-500 dark:text-neutral-400">{{ item.label }}</p>
-            <p class="text-sm font-semibold text-gray-800 dark:text-neutral-100 truncate" :title="item.value">{{ item.value }}</p>
+        <div class="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div v-for="item in serverCards" :key="item.label" class="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-gray-200/70 bg-white px-2.5 py-2 dark:border-neutral-800 dark:bg-neutral-900/60">
+            <span class="shrink-0 text-[11px] text-gray-400 dark:text-neutral-500">{{ item.label }}</span>
+            <span class="truncate text-xs font-semibold text-gray-800 dark:text-neutral-100" :title="item.value">{{ item.value }}</span>
           </div>
         </div>
       </section>
     </div>
 
     <template #footer>
-      <span v-if="error" class="mr-auto text-xs text-red-500">{{ error }}</span>
-      <button class="px-3 py-2 text-sm rounded border border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300
-                     hover:bg-gray-100 dark:hover:bg-neutral-800"
-              :disabled="!data" @click="restoreDefaults">
-        恢复默认
-      </button>
-      <button class="px-4 py-2 text-sm rounded border border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300
-                     hover:bg-gray-100 dark:hover:bg-neutral-800" @click="emit('close')">取消</button>
-      <button class="px-4 py-2 text-sm rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50
-                     flex items-center gap-1"
+      <div class="mr-auto flex min-w-0 flex-1 items-center gap-2">
+        <span v-if="error" class="flex items-center gap-1.5 text-xs text-red-500"><i class="ph ph-warning-circle"></i>{{ error }}</span>
+        <span v-else class="hidden text-[11px] text-gray-400 dark:text-neutral-500 sm:inline">{{ $t('settings.footer.note') }}</span>
+      </div>
+      <button type="button" :class="ghostButton" :disabled="!data" @click="restoreDefaults">{{ $t('settings.footer.restore') }}</button>
+      <button type="button" :class="ghostButton" @click="emit('close')">{{ $t('common.cancel') }}</button>
+      <button type="button" class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white shadow-sm shadow-brand-500/20 transition-colors hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-neutral-900"
               :disabled="saving || !data" @click="save">
-        <i :class="['ph', saving ? 'ph-spinner animate-spin' : 'ph-check']"></i>保存
+        <i :class="['ph', saving ? 'ph-spinner animate-spin' : 'ph-check']"></i>{{ $t('common.save') }}
       </button>
     </template>
   </BaseModal>
@@ -136,6 +166,8 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
+import LocaleSwitcher from './LocaleSwitcher.vue'
+import { t } from '../i18n'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -159,16 +191,25 @@ const limits = computed(() => props.data?.limits || {
   min_concurrency: 1, max_concurrency: 32, max_retention_days: 3650, min_interval_minutes: 1,
 })
 
-const retentionPresets = computed(() => props.data?.presets?.retention || [])
+const retentionPresets = computed(() => (props.data?.presets?.retention || []).map(preset => ({
+  ...preset,
+  label: t(`settings.retentionPreset.${preset.days}`, { days: preset.days }, t('settings.retentionDaysValue', { days: preset.days })),
+})))
 const intervalPresets = computed(() => props.data?.presets?.interval || [])
-const scopeOptions = computed(() => {
-  const options = props.data?.presets?.scope || []
-  return options.map(option => ({
-    ...option,
-    hint: option.value === 'all'
-      ? '超过保留期的文章都删掉，只保留收藏'
-      : '只删已读的，未读和收藏一直保留',
-  }))
+const scopeMeta = {
+  all: { title: 'settings.retention.scopeAllTitle', hint: 'settings.retention.scopeAllHint' },
+  read: { title: 'settings.retention.scopeReadTitle', hint: 'settings.retention.scopeReadHint' },
+}
+const scopeOptions = computed(() => (props.data?.presets?.scope || []).map(option => {
+  const meta = scopeMeta[option.value]
+  if (!meta) return { ...option, title: option.label || '', hint: '' }
+  return { ...option, title: t(meta.title), hint: t(meta.hint) }
+}))
+
+const recommendationReasons = computed(() => {
+  const items = props.data?.recommend_reason_items || []
+  if (items.length) return items.map(item => t(item.key, item.params || {})).join(t('common.listSeparator'))
+  return props.data?.recommend_reason || ''
 })
 
 const serverCards = computed(() => {
@@ -176,17 +217,17 @@ const serverCards = computed(() => {
   if (!server) return []
   const memory = server.memory_total_mb > 0
     ? `${server.memory_total_mb} MB`
-    : '不可读取'
+    : t('settings.server.unavailable')
   const available = server.memory_available_mb > 0 ? `${server.memory_available_mb} MB` : '—'
   return [
-    { label: 'CPU 核心数', value: server.cpu_cores },
-    { label: '内存总量', value: memory },
-    { label: '可用内存', value: available },
-    { label: '订阅源', value: server.feeds },
-    { label: '文章总数', value: server.articles },
-    { label: '已删除记录', value: server.removed_records },
-    { label: '系统', value: `${server.os}/${server.arch}` },
-    { label: 'Go 版本', value: server.go_version },
+    { label: t('settings.server.cpu'), value: server.cpu_cores },
+    { label: t('settings.server.memoryTotal'), value: memory },
+    { label: t('settings.server.memoryAvailable'), value: available },
+    { label: t('settings.server.feeds'), value: server.feeds },
+    { label: t('settings.server.articles'), value: server.articles },
+    { label: t('settings.server.removed'), value: server.removed_records },
+    { label: t('settings.server.os'), value: `${server.os}/${server.arch}` },
+    { label: t('settings.server.goVersion'), value: server.go_version },
   ]
 })
 
@@ -222,47 +263,77 @@ const save = () => {
   }
   error.value = ''
   if (next.retention_days < 0 || next.retention_days > limits.value.max_retention_days) {
-    error.value = `保留天数需要在 0 到 ${limits.value.max_retention_days} 之间`
+    error.value = t('settings.validation.retentionRange', { max: limits.value.max_retention_days })
     return
   }
   if (next.fetch_concurrency < limits.value.min_concurrency || next.fetch_concurrency > limits.value.max_concurrency) {
-    error.value = `并发数需要在 ${limits.value.min_concurrency} 到 ${limits.value.max_concurrency} 之间`
+    error.value = t('settings.validation.concurrencyRange', { min: limits.value.min_concurrency, max: limits.value.max_concurrency })
     return
   }
   if (!next.fetch_interval) {
-    error.value = '抓取间隔不能为空，例如 8h'
+    error.value = t('settings.validation.intervalRequired')
     return
   }
   emit('save', next)
 }
 
 const chipClass = active =>
-  `px-2 py-1 text-xs rounded-md border transition ${active
-    ? 'border-blue-400 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300 font-medium'
-    : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800'}`
+  `h-8 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 ${active
+    ? 'border-brand-500 bg-brand-50 font-medium text-brand-700 dark:border-brand-400/60 dark:bg-brand-500/15 dark:text-brand-200'
+    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-100 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-400 dark:hover:bg-neutral-800'}`
+
+const scopeClass = value => [
+  'flex cursor-pointer items-start gap-2.5 rounded-xl border p-2 transition-colors focus-within:ring-2 focus-within:ring-brand-500/30',
+  form.retention_scope === value
+    ? 'border-brand-300 bg-brand-50/60 dark:border-brand-500/40 dark:bg-brand-500/10'
+    : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-neutral-700 dark:hover:bg-neutral-800/50',
+]
+
+const ghostButton = 'inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'
 </script>
 
 <style scoped>
+.field-label {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: rgb(107 114 128);
+}
+
+.dark .field-label {
+  color: rgb(163 163 163);
+}
+
 .input-field {
-  padding: 0.375rem 0.5rem;
+  height: 2.25rem;
+  padding: 0 0.75rem;
   font-size: 0.8125rem;
-  border-radius: 0.375rem;
-  border: 1px solid rgb(209 213 219);
+  border-radius: 0.5rem;
+  border: 1px solid rgb(229 231 235);
   background-color: #fff;
-  color: rgb(31 41 55);
+  color: rgb(17 24 39);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .input-field:focus {
   outline: none;
-  border-color: rgb(59 130 246);
+  border-color: rgb(253 148 84);
+  box-shadow: 0 0 0 3px rgb(239 122 60 / 0.15);
 }
 
-/* 注意：scoped 样式里不要写 `:global(.dark) .input-field`，
-   Vue 的 scoped 转换会丢掉 `.input-field`，导致深色规则只落到 <html> 上。 */
 .dark .input-field {
-  border-color: rgb(64 64 64);
+  border-color: rgb(38 38 38);
   background-color: rgb(10 10 10);
   color: rgb(245 245 245);
+}
+
+.dark .input-field:focus {
+  border-color: rgb(239 122 60);
+  box-shadow: 0 0 0 3px rgb(239 122 60 / 0.2);
+}
+
+.input-field::placeholder {
+  color: rgb(156 163 175);
 }
 
 .dark .input-field::placeholder {

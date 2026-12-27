@@ -1,177 +1,194 @@
 <template>
-  <aside :class="['w-64 shrink-0 bg-gray-50 dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 flex flex-col z-30 sidebar-transition h-full safe-bottom',
+  <aside :class="['w-64 shrink-0 bg-white dark:bg-neutral-900 border-r border-gray-200/80 dark:border-neutral-800 flex flex-col z-30 sidebar-transition h-full safe-bottom',
                   'absolute left-0 md:static',
                   open ? 'translate-x-0' : '-translate-x-full md:translate-x-0']">
 
-    <!-- 顶部：标题与操作 -->
-    <div class="p-3 border-b border-gray-200 dark:border-neutral-800 flex items-center justify-between gap-1">
-      <span class="font-bold text-gray-700 dark:text-neutral-200 text-sm">
-        订阅 <span class="text-gray-400 font-normal">({{ feedCountLabel }})</span>
-      </span>
-      <div class="flex items-center gap-0.5">
-        <button class="icon-btn text-blue-600 dark:text-blue-400" title="添加订阅" @click="emit('add-feed')">
-          <i class="ph ph-plus-circle text-lg"></i>
-        </button>
-        <button class="icon-btn text-emerald-600 dark:text-emerald-400" title="新建分组" @click="emit('new-folder')">
-          <i class="ph ph-folder-plus text-lg"></i>
-        </button>
-        <button class="icon-btn text-green-600 dark:text-green-400" title="导出 OPML" @click="emit('export-opml')">
-          <i class="ph ph-download-simple text-lg"></i>
-        </button>
-        <button class="icon-btn text-orange-600 dark:text-orange-400" title="导入 OPML" @click="$refs.opmlInput.click()">
-          <i class="ph ph-upload-simple text-lg"></i>
-        </button>
-        <button class="icon-btn" :class="selectMode ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-neutral-400'"
-                :title="selectMode ? '退出多选' : '批量管理订阅'" @click="emit('toggle-select-mode')">
-          <i class="ph ph-check-square text-lg"></i>
-        </button>
+    <!-- 品牌区 -->
+    <div class="flex shrink-0 items-center gap-3 border-b border-gray-200/80 px-4 py-4 dark:border-neutral-800">
+      <img src="/favicon.svg?v=3" alt="" class="h-10 w-10 shrink-0" draggable="false">
+      <div class="min-w-0">
+        <p class="truncate text-sm font-bold tracking-tight text-gray-900 dark:text-white">RSS Tracker</p>
+        <p class="truncate text-[11px] text-gray-400 dark:text-neutral-500">{{ $t('sidebar.subtitle') }}</p>
       </div>
     </div>
 
     <input ref="opmlInput" type="file" accept=".opml,.xml" class="hidden" @change="onOpmlSelected">
 
-    <!-- 订阅源搜索：按显示昵称 / 原标题 / 网址过滤 -->
-    <div v-if="feeds.length > 0" class="px-2 pt-2 pb-1">
-      <div class="relative">
-        <i class="ph ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-        <input v-model="feedQuery" type="text" inputmode="search" aria-label="搜索订阅源"
-               placeholder="搜索订阅（昵称 / 网址）"
-               class="w-full pl-7 pr-7 py-1.5 text-xs rounded-md border border-gray-300 dark:border-neutral-700
-                      bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 placeholder-gray-400
-                      focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <button v-if="feedQuery" title="清空订阅搜索"
-                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-neutral-200"
+    <!-- 主导航 -->
+    <nav class="shrink-0 space-y-0.5 px-3 pt-3" :aria-label="$t('sidebar.navLabel')">
+      <button type="button" class="sidebar-row" :class="isAllActive ? 'sidebar-active' : 'sidebar-idle'" @click="emit('select-all')">
+        <span v-if="isAllActive" class="sidebar-accent"></span>
+        <i :class="['ph ph-list-dashes shrink-0 text-[17px]', isAllActive ? '' : 'text-gray-400 dark:text-neutral-500']"></i>
+        <span class="flex-1 text-left">{{ $t('common.allArticles') }}</span>
+        <span v-if="counts.unread > 0" :class="['sidebar-badge', isAllActive ? 'sidebar-badge-active' : 'sidebar-badge-idle']">{{ counts.unread }}</span>
+      </button>
+
+      <button type="button" class="sidebar-row" :class="isStarredActive ? 'sidebar-active' : 'sidebar-idle'" @click="emit('select-starred')">
+        <span v-if="isStarredActive" class="sidebar-accent"></span>
+        <i :class="['ph ph-star shrink-0 text-[17px]', isStarredActive ? '' : 'text-gray-400 dark:text-neutral-500']"></i>
+        <span class="flex-1 text-left">{{ $t('common.starred') }}</span>
+        <span v-if="counts.starred > 0" :class="['sidebar-badge', isStarredActive ? 'sidebar-badge-active' : 'sidebar-badge-idle']">{{ counts.starred }}</span>
+      </button>
+
+      <button type="button" class="sidebar-row" :class="statusPanelActive ? 'sidebar-active' : 'sidebar-idle'" @click="emit('open-status')">
+        <span v-if="statusPanelActive" class="sidebar-accent"></span>
+        <i :class="['ph ph-activity shrink-0 text-[17px]', statusPanelActive ? '' : 'text-gray-400 dark:text-neutral-500']"></i>
+        <span class="flex-1 text-left">{{ $t('sidebar.fetchStatus') }}</span>
+        <span v-if="counts.failed > 0" class="sidebar-badge sidebar-badge-danger">{{ counts.failed }}</span>
+      </button>
+    </nav>
+
+    <div class="mx-3 mt-3 h-px shrink-0 bg-gray-200/80 dark:bg-neutral-800"></div>
+
+    <!-- 订阅区标题与操作 -->
+    <div class="shrink-0 px-3 pt-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-400 dark:text-neutral-500">{{ $t('sidebar.feeds') }}</span>
+          <span class="sidebar-badge sidebar-badge-idle font-normal">{{ feedCountLabel }}</span>
+        </div>
+        <div class="flex items-center gap-0.5">
+          <button type="button" class="icon-btn text-brand-600 dark:text-brand-400" :title="$t('sidebar.addFeed')" :aria-label="$t('sidebar.addFeed')" @click="emit('add-feed')">
+            <i class="ph ph-plus text-lg"></i>
+          </button>
+          <button type="button" class="icon-btn transition-colors" :class="selectMode ? 'text-brand-600 ring-1 ring-brand-200 dark:text-brand-300 dark:ring-brand-500/30' : 'text-gray-500 dark:text-neutral-400'"
+                  :title="selectMode ? $t('sidebar.exitSelectMode') : $t('sidebar.batchManage')" :aria-label="selectMode ? $t('sidebar.exitSelectMode') : $t('sidebar.batchManage')" @click="emit('toggle-select-mode')">
+            <i class="ph ph-check-square text-lg"></i>
+          </button>
+          <BaseActionMenu :label="$t('sidebar.moreFeedActions')" icon="ph-dots-three" :items="moreMenuItems" @select="onMoreAction" />
+        </div>
+      </div>
+
+      <!-- 订阅源搜索：按显示昵称 / 原标题 / 网址过滤 -->
+      <div v-if="feeds.length > 0" class="relative mt-2.5">
+        <i class="ph ph-magnifying-glass pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400 dark:text-neutral-500"></i>
+        <input v-model="feedQuery" type="text" inputmode="search" :aria-label="$t('sidebar.searchFeedsLabel')"
+               :placeholder="$t('sidebar.searchFeedsPlaceholder')"
+               class="h-8 w-full rounded-lg border border-gray-200 bg-gray-50 pl-8 pr-8 text-xs text-gray-700 placeholder-gray-400 transition-colors focus:border-brand-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-neutral-800 dark:bg-neutral-950/70 dark:text-neutral-200 dark:placeholder-neutral-500 dark:focus:border-brand-500/60 dark:focus:bg-neutral-950">
+        <button v-if="feedQuery" type="button" :title="$t('sidebar.clearFeedSearch')" :aria-label="$t('sidebar.clearFeedSearch')"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
                 @click="feedQuery = ''">
-          <i class="ph ph-x text-sm"></i>
+          <i class="ph ph-x text-xs"></i>
         </button>
       </div>
     </div>
 
-    <!-- 列表 -->
-    <div class="flex-1 min-h-0 overflow-y-auto p-2">
-      <button class="nav-row" :class="isAllActive ? navActive : navIdle" @click="emit('select-all')">
-        <i class="ph ph-list-dashes mr-2 text-lg"></i>
-        <span class="flex-1 text-left">全部文章</span>
-        <span v-if="counts.unread > 0" :class="isAllActive ? badgeActive : badgeIdle">{{ counts.unread }}</span>
-      </button>
-
-      <button class="nav-row" :class="isStarredActive ? navActive : navIdle" @click="emit('select-starred')">
-        <i class="ph ph-star mr-2 text-lg"></i>
-        <span class="flex-1 text-left">收藏</span>
-        <span v-if="counts.starred > 0" :class="isStarredActive ? badgeActive : badgeIdle">{{ counts.starred }}</span>
-      </button>
-
-      <button class="nav-row" :class="statusPanelActive ? navActive : navIdle" @click="emit('open-status')">
-        <i class="ph ph-activity mr-2 text-lg"></i>
-        <span class="flex-1 text-left">抓取状态</span>
-        <span v-if="counts.failed > 0" class="text-xs px-1.5 rounded-full bg-red-100 text-red-600 dark:bg-red-900 dark:text-red-200">
-          {{ counts.failed }}
-        </span>
-      </button>
-
-      <hr class="border-t border-gray-300 dark:border-neutral-700 my-2 mx-1">
-
-      <div v-if="feeds.length === 0" class="text-center text-gray-400 text-sm mt-4 px-2">
-        还没有订阅源，点击右上角 + 添加
+    <!-- 订阅列表 -->
+    <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-2">
+      <div v-if="feeds.length === 0" class="mt-6 flex flex-col items-center gap-2 px-4 text-center">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-100 text-gray-400 dark:bg-neutral-800 dark:text-neutral-500">
+          <i class="ph ph-rss text-xl"></i>
+        </div>
+        <p class="text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('sidebar.emptyTitle') }}<br>{{ $t('sidebar.emptyHint') }}</p>
       </div>
-      <div v-else-if="searching && filteredFeeds.length === 0" class="text-center text-gray-400 text-sm mt-4 px-2">
-        <p class="break-words">没有匹配「{{ feedQuery.trim() }}」的订阅</p>
-        <button class="mt-2 text-xs text-blue-600 dark:text-blue-400 hover:underline" @click="feedQuery = ''">
-          清空搜索
-        </button>
+      <div v-else-if="searching && filteredFeeds.length === 0" class="mt-6 px-4 text-center">
+        <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-gray-100 text-gray-400 dark:bg-neutral-800 dark:text-neutral-500">
+          <i class="ph ph-magnifying-glass text-lg"></i>
+        </div>
+        <p class="mt-2 break-words text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('sidebar.noMatch', { query: feedQuery.trim() }) }}</p>
+        <button type="button" class="mt-2 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400" @click="feedQuery = ''">{{ $t('sidebar.clearSearch') }}</button>
       </div>
 
-      <!-- 分组 -->
-      <div v-for="folder in visibleFolders" :key="folder.id" class="mb-1">
-        <div class="group flex items-center gap-1 px-2 py-1.5 rounded-md cursor-pointer transition-colors"
-             :class="[
-               selectedFolderId === folder.id ? 'bg-blue-600 text-white' : 'hover:bg-gray-200 dark:hover:bg-neutral-800 text-gray-700 dark:text-neutral-200',
-               dragOver.type === 'folder' && dragOver.id === folder.id ? 'ring-2 ring-blue-400' : '',
-             ]"
-             @click="emit('select-folder', folder.id)"
-             @dragover.prevent="onFolderDragOver(folder.id)"
-             @drop.prevent="onFolderDrop(folder.id)">
-          <button class="p-0.5 shrink-0" @click.stop="toggleCollapse(folder.id)">
-            <i :class="['ph text-sm', isCollapsed(folder.id) ? 'ph-caret-right' : 'ph-caret-down']"></i>
-          </button>
-          <span class="truncate flex-1 text-sm font-medium">{{ folder.name }}</span>
-          <span v-if="folderUnread(folder.id) > 0" :class="selectedFolderId === folder.id ? badgeActive : badgeIdle">{{ folderUnread(folder.id) }}</span>
-          <!-- 移动端没有 hover，直接显示重命名/删除 -->
-          <div class="flex md:hidden items-center shrink-0">
-            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
-                    title="重命名分组" aria-label="重命名分组" @click.stop="emit('rename-folder', folder)">
-              <i class="ph ph-pencil-simple text-sm"></i>
+      <template v-else>
+        <!-- 分组 -->
+        <div v-for="folder in visibleFolders" :key="folder.id" class="group/folder mb-1">
+          <div class="relative flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1.5 transition-colors"
+               :class="[
+                 selectedFolderId === folder.id ? 'sidebar-active' : 'sidebar-idle',
+                 dragOver.type === 'folder' && dragOver.id === folder.id ? 'ring-2 ring-brand-400' : '',
+               ]"
+               @click="emit('select-folder', folder.id)"
+               @dragover.prevent="onFolderDragOver(folder.id)"
+               @drop.prevent="onFolderDrop(folder.id)">
+            <span v-if="selectedFolderId === folder.id" class="sidebar-accent"></span>
+            <button type="button" class="flex h-6 w-5 shrink-0 items-center justify-center rounded text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-700 dark:text-neutral-500 dark:hover:bg-white/5 dark:hover:text-neutral-200"
+                    :title="isCollapsed(folder.id) ? $t('sidebar.expandFolder') : $t('sidebar.collapseFolder')"
+                    :aria-label="isCollapsed(folder.id) ? $t('sidebar.expandFolder') : $t('sidebar.collapseFolder')"
+                    :aria-expanded="!isCollapsed(folder.id)"
+                    @click.stop="toggleCollapse(folder.id)">
+              <i :class="['ph text-xs', isCollapsed(folder.id) ? 'ph-caret-right' : 'ph-caret-down']"></i>
             </button>
-            <button class="w-7 h-7 flex items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
-                    title="删除分组" aria-label="删除分组" @click.stop="emit('delete-folder', folder)">
-              <i class="ph ph-trash text-sm"></i>
-            </button>
+            <i :class="['ph shrink-0 text-[15px]', isCollapsed(folder.id) ? 'ph-folder' : 'ph-folder-open',
+                         selectedFolderId === folder.id ? 'text-brand-500 dark:text-brand-300' : 'text-gray-400 dark:text-neutral-500']"></i>
+            <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{{ folder.name }}</span>
+            <span v-if="folderUnread(folder.id) > 0" :class="['sidebar-badge', selectedFolderId === folder.id ? 'sidebar-badge-active' : 'sidebar-badge-idle']">{{ folderUnread(folder.id) }}</span>
+
+            <!-- 桌面端分组操作：悬停 / 聚焦时显示 -->
+            <span class="hidden md:inline-flex md:opacity-0 md:transition-opacity md:group-hover/folder:opacity-100 md:group-focus-within/folder:opacity-100" @click.stop>
+              <BaseActionMenu :label="$t('sidebar.manageFolder')" icon="ph-dots-three" :items="folderMenuItems(folder)" @select="key => onFolderAction(key, folder)" />
+            </span>
+
+            <!-- 移动端没有 hover，直接显示重命名/删除 -->
+            <div class="flex shrink-0 items-center gap-0.5 md:hidden">
+              <button type="button" class="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-600 dark:hover:bg-white/5 dark:hover:text-neutral-200"
+                      :title="$t('sidebar.renameFolder')" :aria-label="$t('sidebar.renameFolder')" @click.stop="emit('rename-folder', folder)">
+                <i class="ph ph-pencil-simple text-sm"></i>
+              </button>
+              <button type="button" class="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                      :title="$t('sidebar.deleteFolder')" :aria-label="$t('sidebar.deleteFolder')" @click.stop="emit('delete-folder', folder)">
+                <i class="ph ph-trash text-sm"></i>
+              </button>
+            </div>
           </div>
-          <div class="hidden md:group-hover:flex items-center shrink-0">
-            <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="上移" @click.stop="emit('move-folder', { id: folder.id, direction: -1 })">
-              <i class="ph ph-arrow-up text-sm"></i>
-            </button>
-            <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="下移" @click.stop="emit('move-folder', { id: folder.id, direction: 1 })">
-              <i class="ph ph-arrow-down text-sm"></i>
-            </button>
-            <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="重命名分组" @click.stop="emit('rename-folder', folder)">
-              <i class="ph ph-pencil-simple text-sm"></i>
-            </button>
-            <button class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10" title="删除分组" @click.stop="emit('delete-folder', folder)">
-              <i class="ph ph-trash text-sm"></i>
-            </button>
+
+          <div v-if="!isCollapsed(folder.id)" class="mt-0.5 space-y-0.5 pl-3 pr-0.5">
+            <FeedRow v-for="feed in grouped.map.get(folder.id) || []" :key="feed.id"
+                     :feed="feed"
+                     :active="selectedFeedId === feed.id"
+                     :selecting="selectMode"
+                     :drag-disabled="searching"
+                     :checked="selectedIds.includes(feed.id)"
+                     :dragging="dragFeedId === feed.id"
+                     :drop-indicator="indicatorFor(feed.id)"
+                     @select="emit('select-feed', $event)"
+                     @toggle-select="emit('toggle-select', $event)"
+                     @edit="emit('edit-feed', $event)"
+                     @remove="emit('delete-feed', $event)"
+                     @dragstart="onDragStart"
+                     @dragend="onDragEnd"
+                     @dragover-row="onRowDragOver"
+                     @drop-row="onRowDrop" />
           </div>
         </div>
 
-        <div v-if="!isCollapsed(folder.id)" class="mt-0.5 space-y-0.5 pl-1">
-          <FeedRow v-for="feed in grouped.map.get(folder.id) || []" :key="feed.id"
-                   :feed="feed"
-                   :active="selectedFeedId === feed.id"
-                   :selecting="selectMode"
-                   :drag-disabled="searching"
-                   :checked="selectedIds.includes(feed.id)"
-                   :dragging="dragFeedId === feed.id"
-                   :drop-indicator="indicatorFor(feed.id)"
-                   @select="emit('select-feed', $event)"
-                   @toggle-select="emit('toggle-select', $event)"
-                   @edit="emit('edit-feed', $event)"
-                   @remove="emit('delete-feed', $event)"
-                   @dragstart="onDragStart"
-                   @dragend="onDragEnd"
-                   @dragover-row="onRowDragOver"
-                   @drop-row="onRowDrop" />
+        <!-- 未分组 -->
+        <div v-if="grouped.ungrouped.length > 0 || (!searching && folders.length > 0)" class="mb-1">
+          <div class="relative flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1.5 text-gray-500 transition-colors hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800/70"
+               :class="dragOver.type === 'ungrouped' ? 'ring-2 ring-brand-400' : ''"
+               @dragover.prevent="onUngroupedDragOver"
+               @drop.prevent="onUngroupedDrop"
+               @click="toggleUngrouped">
+            <button type="button" class="flex h-6 w-5 shrink-0 items-center justify-center rounded text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-700 dark:text-neutral-500 dark:hover:bg-white/5 dark:hover:text-neutral-200"
+                    :title="isUngroupedCollapsed ? $t('sidebar.expandUngrouped') : $t('sidebar.collapseUngrouped')"
+                    :aria-label="isUngroupedCollapsed ? $t('sidebar.expandUngrouped') : $t('sidebar.collapseUngrouped')"
+                    :aria-expanded="!isUngroupedCollapsed"
+                    @click.stop="toggleUngrouped">
+              <i :class="['ph text-xs', isUngroupedCollapsed ? 'ph-caret-right' : 'ph-caret-down']"></i>
+            </button>
+            <i class="ph ph-folder-simple shrink-0 text-[15px] text-gray-400 dark:text-neutral-500"></i>
+            <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{{ $t('common.ungrouped') }}</span>
+            <span v-if="counts.ungrouped > 0" class="sidebar-badge sidebar-badge-idle">{{ counts.ungrouped }}</span>
+          </div>
+          <div v-if="!isUngroupedCollapsed" class="mt-0.5 space-y-0.5 pl-3 pr-0.5">
+            <FeedRow v-for="feed in grouped.ungrouped" :key="feed.id"
+                     :feed="feed"
+                     :active="selectedFeedId === feed.id"
+                     :selecting="selectMode"
+                     :drag-disabled="searching"
+                     :checked="selectedIds.includes(feed.id)"
+                     :dragging="dragFeedId === feed.id"
+                     :drop-indicator="indicatorFor(feed.id)"
+                     @select="emit('select-feed', $event)"
+                     @toggle-select="emit('toggle-select', $event)"
+                     @edit="emit('edit-feed', $event)"
+                     @remove="emit('delete-feed', $event)"
+                     @dragstart="onDragStart"
+                     @dragend="onDragEnd"
+                     @dragover-row="onRowDragOver"
+                     @drop-row="onRowDrop" />
+          </div>
         </div>
-      </div>
-
-      <!-- 未分组 -->
-      <div v-if="grouped.ungrouped.length > 0 || (!searching && folders.length > 0)" class="mb-1">
-        <div class="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-gray-500 dark:text-neutral-400"
-             :class="dragOver.type === 'ungrouped' ? 'ring-2 ring-blue-400' : ''"
-             @dragover.prevent="onUngroupedDragOver"
-             @drop.prevent="onUngroupedDrop">
-          <i class="ph ph-folder-simple text-sm"></i>
-          <span class="flex-1">未分组</span>
-          <span v-if="counts.ungrouped > 0" :class="badgeIdle">{{ counts.ungrouped }}</span>
-        </div>
-        <div class="mt-0.5 space-y-0.5 pl-1">
-          <FeedRow v-for="feed in grouped.ungrouped" :key="feed.id"
-                   :feed="feed"
-                   :active="selectedFeedId === feed.id"
-                   :selecting="selectMode"
-                   :drag-disabled="searching"
-                   :checked="selectedIds.includes(feed.id)"
-                   :dragging="dragFeedId === feed.id"
-                   :drop-indicator="indicatorFor(feed.id)"
-                   @select="emit('select-feed', $event)"
-                   @toggle-select="emit('toggle-select', $event)"
-                   @edit="emit('edit-feed', $event)"
-                   @remove="emit('delete-feed', $event)"
-                   @dragstart="onDragStart"
-                   @dragend="onDragEnd"
-                   @dragover-row="onRowDragOver"
-                   @drop-row="onRowDrop" />
-        </div>
-      </div>
+      </template>
     </div>
 
     <!-- 多选操作栏 -->
@@ -183,8 +200,9 @@
               @clear="emit('toggle-select-mode')"
               @action="emit('batch', $event)" />
 
-    <div v-else class="px-3 py-2 border-t border-gray-200 dark:border-neutral-800 text-[11px] text-gray-400 dark:text-neutral-500 leading-relaxed">
-      快捷键：j/k 移动 · Enter 打开 · m 已读 · s 收藏 · / 搜索
+    <div v-else class="shrink-0 space-y-1 border-t border-gray-200/80 px-3 py-2.5 text-[11px] leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+      <p><span class="font-medium text-gray-500 dark:text-neutral-400">{{ $t('sidebar.shortcuts') }}</span><span class="mx-1 text-gray-300 dark:text-neutral-700">·</span>{{ $t('sidebar.shortcutsMove') }}</p>
+      <p>{{ $t('sidebar.shortcutsActions') }}</p>
     </div>
   </aside>
 </template>
@@ -193,6 +211,8 @@
 import { computed, reactive, ref } from 'vue'
 import FeedRow from './FeedRow.vue'
 import BatchBar from './BatchBar.vue'
+import BaseActionMenu from './BaseActionMenu.vue'
+import { t } from '../i18n'
 
 const props = defineProps({
   feeds: { type: Array, default: () => [] },
@@ -216,18 +236,21 @@ const emit = defineEmits([
   'batch', 'reorder',
 ])
 
-const navRow = 'w-full flex items-center px-3 py-2 rounded-md mb-0.5 text-sm transition-colors'
-const navActive = `${navRow} bg-blue-600 text-white font-medium`
-const navIdle = `${navRow} hover:bg-gray-200 dark:hover:bg-neutral-800 text-gray-700 dark:text-neutral-200`
-const badgeActive = 'text-xs px-1.5 rounded-full min-w-[1.2rem] text-center bg-white text-blue-600'
-const badgeIdle = 'text-xs px-1.5 rounded-full min-w-[1.2rem] text-center bg-blue-100 text-blue-600 dark:bg-blue-900 dark:text-blue-200'
-
 const collapsed = ref(new Set())
+const ungroupedCollapsed = ref(false)
 const dragFeedId = ref(null)
 const dragOver = reactive({ type: '', id: null, position: '' })
 const feedQuery = ref('')
+const opmlInput = ref(null)
 
-const isAllActive = computed(() => props.selectedFeedId === null && props.selectedFolderId === null && !props.starredOnly)
+const moreMenuItems = computed(() => [
+  { key: 'new-folder', label: t('sidebar.newFolder'), icon: 'ph-folder-plus' },
+  { key: 'import-opml', label: t('sidebar.importOpml'), icon: 'ph-upload-simple' },
+  { key: 'export-opml', label: t('sidebar.exportOpml'), icon: 'ph-download-simple' },
+])
+
+const isAllActive = computed(() =>
+  props.selectedFeedId === null && props.selectedFolderId === null && !props.starredOnly && !props.statusPanelActive)
 const isStarredActive = computed(() => props.starredOnly)
 
 // 订阅源搜索：同时匹配显示昵称、原标题与订阅链接
@@ -270,15 +293,44 @@ const visibleFolders = computed(() => {
 
 // 搜索时自动展开命中的分组，避免结果藏在折叠分组里
 const isCollapsed = id => !searching.value && collapsed.value.has(id)
+const isUngroupedCollapsed = computed(() => !searching.value && ungroupedCollapsed.value)
 
 // 分组未读数直接由订阅计算，阅读/标记已读后无需等接口刷新就能立即同步
 const folderUnread = id =>
   (grouped.value.map.get(id) || []).reduce((sum, feed) => sum + (feed.unread_count || 0), 0)
+
 const toggleCollapse = id => {
   const next = new Set(collapsed.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
   collapsed.value = next
+}
+
+const toggleUngrouped = () => {
+  if (!searching.value) ungroupedCollapsed.value = !ungroupedCollapsed.value
+}
+
+const folderMenuItems = folder => {
+  const index = props.folders.findIndex(item => item.id === folder.id)
+  return [
+    { key: 'up', label: t('sidebar.moveFolderUp'), icon: 'ph-arrow-up', disabled: searching.value || index <= 0 },
+    { key: 'down', label: t('sidebar.moveFolderDown'), icon: 'ph-arrow-down', disabled: searching.value || index < 0 || index >= props.folders.length - 1 },
+    { key: 'rename', label: t('sidebar.renameFolder'), icon: 'ph-pencil-simple' },
+    { key: 'delete', label: t('sidebar.deleteFolder'), icon: 'ph-trash', danger: true },
+  ]
+}
+
+const onFolderAction = (key, folder) => {
+  if (key === 'up') emit('move-folder', { id: folder.id, direction: -1 })
+  else if (key === 'down') emit('move-folder', { id: folder.id, direction: 1 })
+  else if (key === 'rename') emit('rename-folder', folder)
+  else if (key === 'delete') emit('delete-folder', folder)
+}
+
+const onMoreAction = key => {
+  if (key === 'new-folder') emit('new-folder')
+  else if (key === 'import-opml') opmlInput.value?.click()
+  else if (key === 'export-opml') emit('export-opml')
 }
 
 const indicatorFor = id => (dragOver.id === id && dragOver.type === 'row' ? dragOver.position : '')
@@ -369,15 +421,20 @@ const onUngroupedDrop = () => onFolderDrop(null)
 
 <style scoped>
 .icon-btn {
-  padding: 0.25rem;
-  border-radius: 0.25rem;
+  display: inline-flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .icon-btn:hover {
-  background-color: rgb(0 0 0 / 0.06);
+  background-color: rgb(0 0 0 / 0.05);
 }
 
 .dark .icon-btn:hover {
-  background-color: rgb(255 255 255 / 0.1);
+  background-color: rgb(255 255 255 / 0.08);
 }
 </style>

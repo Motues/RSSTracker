@@ -15,7 +15,7 @@
     >
       <i v-if="selectedOption?.icon" :class="['ph', selectedOption.icon, 'shrink-0']"></i>
       <span class="min-w-0 truncate" :class="{ 'text-gray-400 dark:text-neutral-500': !selectedOption }">
-        {{ selectedOption ? selectedOption.label : placeholder }}
+        {{ selectedOption ? selectedOption.label : (placeholder || $t('common.selectPlaceholder')) }}
       </span>
       <i :class="['ph ph-caret-down shrink-0 text-[10px] opacity-70 transition-transform duration-150',
                   open ? 'rotate-180' : '']"></i>
@@ -27,7 +27,7 @@
         :id="menuId"
         ref="menuRef"
         role="listbox"
-        :aria-label="title || placeholder"
+        :aria-label="title || placeholder || $t('common.selectPlaceholder')"
         :style="menuStyle"
         class="fixed z-[85] max-h-60 overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-xl
                ring-1 ring-black/5 dark:border-neutral-800 dark:bg-neutral-900 dark:ring-white/10"
@@ -47,9 +47,9 @@
         >
           <i v-if="option.icon" :class="['ph', option.icon, 'shrink-0']"></i>
           <span class="min-w-0 flex-1 truncate text-left">{{ option.label }}</span>
-          <i v-if="isSelected(option)" class="ph ph-check shrink-0 text-blue-600 dark:text-blue-300"></i>
+          <i v-if="isSelected(option)" class="ph ph-check shrink-0 text-brand-600 dark:text-brand-300"></i>
         </button>
-        <div v-if="!options.length" class="px-3 py-2 text-xs text-gray-400 dark:text-neutral-500">暂无选项</div>
+        <div v-if="!options.length" class="px-3 py-2 text-xs text-gray-400 dark:text-neutral-500">{{ $t('common.noOptions') }}</div>
       </div>
     </Teleport>
   </div>
@@ -64,7 +64,7 @@ const props = defineProps({
   modelValue: { type: [String, Number, Boolean], default: '' },
   // [{ value, label, icon? }]
   options: { type: Array, default: () => [] },
-  placeholder: { type: String, default: '请选择' },
+  placeholder: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   title: { type: String, default: '' },
   size: { type: String, default: 'sm' }, // xs | sm | md
@@ -100,7 +100,7 @@ const rootClass = computed(() => [
 ])
 
 const sizeClass = computed(() => ({
-  xs: 'px-2 py-1.5 text-xs',
+  xs: 'h-8 px-2 text-xs',
   sm: 'px-3 py-2 text-sm',
   md: 'px-3.5 py-2.5 text-sm',
 }[props.size] || 'px-3 py-2 text-sm'))
@@ -115,7 +115,7 @@ const triggerClass = computed(() => [
   'flex w-full items-center justify-between gap-1.5 rounded-md border bg-white text-left transition-colors',
   'border-gray-300 text-gray-700 hover:bg-gray-50',
   'dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-800/60',
-  'focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+  'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500',
   'disabled:cursor-not-allowed disabled:opacity-50',
   sizeClass.value,
 ])
@@ -124,11 +124,11 @@ const optionClass = (option, index) => [
   'flex w-full items-center gap-2 px-3 py-1.5 transition-colors',
   optionSizeClass.value,
   isSelected(option)
-    ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-200'
+    ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200'
     : 'text-gray-700 dark:text-neutral-200',
   index === activeIndex.value
     ? (isSelected(option)
-      ? 'bg-blue-100 dark:bg-blue-900/50'
+      ? 'bg-brand-100 dark:bg-brand-900/50'
       : 'bg-gray-100 dark:bg-neutral-800/70')
     : '',
 ]

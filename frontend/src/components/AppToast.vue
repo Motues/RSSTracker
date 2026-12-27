@@ -4,7 +4,7 @@
          :class="['toast-in pointer-events-auto flex items-start gap-2 max-w-sm min-w-[200px] px-3 py-2 rounded-lg shadow-lg text-sm', toastClass(t.type)]">
       <i :class="['mt-0.5 shrink-0', iconClass(t.type)]"></i>
       <span class="flex-1 break-words">{{ t.message }}</span>
-      <button class="opacity-70 hover:opacity-100 shrink-0" @click="dismiss(t.id)" title="关闭">
+      <button class="opacity-70 hover:opacity-100 shrink-0" :title="$t('common.close')" :aria-label="$t('common.close')" @click="dismiss(t.id)">
         <i class="ph ph-x"></i>
       </button>
     </div>
@@ -20,7 +20,7 @@
                 @click="resolveConfirm(false)">
           {{ state.confirm.cancelText }}
         </button>
-        <button :class="['px-4 py-2 text-sm rounded text-white', state.confirm.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700']"
+        <button :class="['px-4 py-2 text-sm rounded text-white', state.confirm.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-brand-500 hover:bg-brand-600']"
                 @click="resolveConfirm(true)">
           {{ state.confirm.confirmText }}
         </button>

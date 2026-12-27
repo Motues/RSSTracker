@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { t } from '../i18n'
 
 // 全局单例：Toast 队列 + 确认弹窗
 export const toastState = reactive({
@@ -30,10 +31,10 @@ export function dismissAll() {
 export function confirmDialog(options = {}) {
   return new Promise(resolve => {
     toastState.confirm = {
-      title: options.title || '请确认',
+      title: options.title || t('common.confirmTitle'),
       message: options.message || '',
-      confirmText: options.confirmText || '确定',
-      cancelText: options.cancelText || '取消',
+      confirmText: options.confirmText || t('common.confirm'),
+      cancelText: options.cancelText || t('common.cancel'),
       danger: !!options.danger,
       resolve,
     }

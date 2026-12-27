@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { hasTranslation, t } from '../i18n'
 
 const api = axios.create({
   baseURL: window.location.origin,
@@ -24,9 +25,24 @@ api.interceptors.response.use(
   }
 )
 
+// 后端返回 message_key 时优先用本地字典翻译；旧字段 message 仅作为兼容兜底。
+export const apiMessage = (payload, fallbackKey = 'errors.operationFailed', fallbackParams = {}) => {
+  if (payload?.message_key && hasTranslation(payload.message_key, payload.message_params || {})) {
+    return t(payload.message_key, payload.message_params || {})
+  }
+  if (payload?.message) return payload.message
+  return t(fallbackKey, fallbackParams)
+}
+
 // 统一提取后端返回的错误信息
-export const errMsg = (error, fallback = '操作失败') =>
-  error?.response?.data?.message || error?.message || fallback
+export const errMsg = (error, fallback) => {
+  const payload = error?.response?.data
+  if (payload?.message_key && hasTranslation(payload.message_key, payload.message_params || {})) {
+    return t(payload.message_key, payload.message_params || {})
+  }
+  if (payload?.message) return payload.message
+  return fallback || t('errors.operationFailed')
+}
 
 // 手动刷新会同步等待所有订阅抓取完成，需要更长的超时
 const FETCH_TIMEOUT = 240000
@@ -82,7 +98,7 @@ export const downloadOpml = async () => {
   const res = await fetch('/api/feeds/export', {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
-  if (!res.ok) throw new Error('导出失败')
+  if (!res.ok) throw new Error(t('errors.exportFailed'))
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
