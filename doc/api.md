@@ -6,6 +6,11 @@
   ```json
   { "code": 200, "message": "提示信息", "data": { } }
   ```
+- 需要展示给用户的提示同时携带稳定的 `message_key` 与可选 `message_params`，前端据此按当前语言翻译；
+  `message` 保留为旧客户端/日志使用的可读兜底，不参与本地化判断。例如：
+  ```json
+  { "code": 200, "message": "设置已保存", "message_key": "api.settings.saved", "data": { } }
+  ```
 - 时间字段为 RFC3339 字符串（例如 `2026-09-26T20:44:19.123+08:00`）
 - 未带 Token 或 Token 失效：`401 { "code": 401, "message": "Invalid token" }`
 
@@ -421,10 +426,18 @@
       "arch": "amd64"
     },
     "recommended_concurrency": 12,
-    "recommend_reason": "4 核 × 4，可用内存 5120MB，订阅源只有 12 个"
+    "recommend_reason": "4 核 × 4，可用内存 5120MB，订阅源只有 12 个",
+    "recommend_reason_items": [
+      { "key": "settings.reason.cpu", "params": { "cores": 4, "count": 4 } },
+      { "key": "settings.reason.availableMemory", "params": { "mb": 5120 } },
+      { "key": "settings.reason.feedCount", "params": { "count": 12 } }
+    ]
   }
 }
 ```
+
+> `recommend_reason_items` 是并发建议依据的结构化片段（`key` + `params`），前端按当前语言拼接展示；
+> `recommend_reason` 保留中文兜底。`presets` 里的 `label` 同理保留兼容，前端按 `value`/`days` 查本地字典。
 
 > `memory_*` 在 Linux（读 `/proc/meminfo`）与 Windows（`GlobalMemoryStatusEx`）上有值，
 > 其它平台为 `0`（前端显示「不可读取」，建议值只按 CPU 核心数与订阅源数量计算）。

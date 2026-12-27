@@ -14,9 +14,11 @@
 - **Folders and flexible management.** Group feeds into folders, drag to reorder or move them, search the sidebar, rename feeds without losing fetched titles, and run bulk mark-read / refresh / move / delete actions. OPML import and export preserve folders.
 - **Triage without friction.** Filter by feed, folder, read state, starred, keyword, or time range. Star articles for later, mark read or unread, switch between card / compact / title views, group articles by feed, and use keyboard shortcuts.
 - **Feed health you can see.** A diagnostics panel shows last fetch time, duration, failure count, and error details. Broken feeds get a suggested replacement URL that can be applied in one click.
+- **Forgiving feed parsing.** If a feed has common XML syntax problems — stray `&`, HTML entities, illegal control characters, unquoted attributes, or unclosed tags/CDATA — RSSTracker repairs what it can before giving up and reports unresolved errors in diagnostics.
 - **Automatic cleanup that sticks.** Old articles are cleaned up on a schedule (default: read articles older than 30 days; unread and starred items are kept by default). Cleaned-up entries are remembered, so they do not come back as unread on the next fetch.
 - **Settings that apply immediately.** Retention period and scope, fetch concurrency, and fetch interval can be changed from the Settings dialog and survive restarts. Environment variables are just the defaults.
 - **Private by default.** Articles open on the original website rather than inside the app, and external links never send a Referer.
+- **Bilingual interface.** Switch between 简体中文 and English on the login page, in Settings, or from the header; interface copy and API feedback switch immediately, and the choice is remembered in the browser.
 - **Comfortable on every screen.** Light, dark, and system themes; a mobile-friendly drawer sidebar; remembered view, filters, and scroll position; toast notifications instead of browser alerts.
 - **Small and boring to deploy.** One Go binary, one SQLite database, multi-arch Docker images, and native archives for Linux and Windows.
 

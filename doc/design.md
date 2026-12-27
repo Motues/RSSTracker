@@ -45,6 +45,7 @@
 
 * 登录返回 token，后续请求带 `Authorization: Bearer <token>`
 * 统一响应体：`{ "code": 200, "message": "...", "data": { } }`
+* 需要前端展示的提示附带 `message_key` / `message_params`，由前端按当前语言翻译；`message` 只作兼容兜底
 * Token 无效或过期返回 `401`
   ```json
   { "code": 401, "message": "Invalid token" }
@@ -122,20 +123,25 @@
 ```
 frontend/src/
 ├── components/          # 展示组件
-│   ├── Sidebar.vue            # 分组树 + 订阅搜索 + 订阅列表 + 拖拽排序 + 多选入口
+│   ├── Sidebar.vue            # 品牌区 + 主导航 + 订阅分组树 + 搜索 + 拖拽排序 + 多选入口
 │   ├── FeedRow.vue            # 单个订阅行（可拖拽、可勾选）
 │   ├── BatchBar.vue           # 批量操作栏
 │   ├── AppHeader.vue          # 标题、搜索、筛选、排序、视图、主题
+│   ├── LocaleSwitcher.vue     # 顶栏快捷切换 / 登录页与设置页的分段切换
 │   ├── ArticleList.vue        # 列表 / 按源分组 / 骨架屏 / 空状态 / 分页
 │   ├── ArticleCard.vue        # 三种视图形态（卡片 / 紧凑 / 标题）
 │   ├── ArticleActionButtons.vue
 │   ├── SkeletonList.vue
 │   ├── AppToast.vue           # 全局提示与确认弹窗
-│   ├── BaseModal.vue          # 弹窗基础组件
-│   ├── BaseDropdown.vue       # 自绘下拉菜单（替代原生 select，Teleport 防裁切）
+│   ├── BaseModal.vue          # 弹窗基础组件（标题/图标/副标题/过渡）
+│   ├── BaseDropdown.vue       # 自绘下拉选择器（替代原生 select，Teleport 防裁切）
+│   ├── BaseActionMenu.vue     # 操作菜单（订阅管理 / 分组管理，Teleport 定位）
 │   ├── AddFeedModal.vue / EditFeedModal.vue / FolderPromptModal.vue
 │   ├── StatusPanel.vue        # 抓取状态与诊断面板
 │   └── SettingsModal.vue      # 运行时设置（保留策略 / 并发 / 抓取间隔 / 服务器检测）
+├── i18n/                # 自研轻量 i18n（无外部依赖）
+│   ├── index.js               # 响应式 locale、t() 插值/复数/回退、HTML lang 与持久化
+│   └── locales/               # zh-CN.js / en-US.js
 ├── composables/         # 组合式逻辑
 │   ├── useToast.js            # Toast 队列 + Promise 风格确认框
 │   ├── useTheme.js            # 亮色 / 暗色 / 跟随系统
@@ -150,6 +156,14 @@ frontend/src/
 设计要点：
 
 - **状态集中在 `views/Dashboard.vue`**，子组件只负责展示与事件上抛，不引入额外状态管理库
+- **界面文案统一走 i18n**：组件模板用 `$t(key)`，脚本用 `t(key, params)`，不要硬编码可见文案；
+  中英文字典缺一不可，`pnpm i18n:check` 会校验 key 对齐、占位符、复数形式与未使用 key
+- **i18n 约定**：语言保存在 `localStorage.rss_locale`（默认 `zh-CN`），切换时同步 `<html lang>`；
+  插值写成 `{name}`；英文复数用同名字典项下的 `one` / `other` 子项（按 `params.count` 选择，中文可直接用字符串）；
+  缺失 key 回退中文。新增语言只需复制一份字典文件，在 `i18n/index.js` 注册并补充 `SUPPORTED_LOCALES`
+- **后端只返回稳定 key**：接口提示用 `message_key` + `message_params`，`message` 仅作兼容；
+  设置页的保留期预设、清理范围与并发建议依据由前端按 `days` / `value` / `recommend_reason_items` 生成；
+  抓取错误详情（`last_error`）保留原始文本，不参与翻译
 - 界面偏好（视图、排序、筛选、页码、选中集合）与每个列表的滚动位置写入 `localStorage`，刷新后恢复现场
 - 文章卡片本身是 `<a target="_blank" rel="noreferrer noopener">`：中键新标签、悬浮看地址等原生行为可用，
   同时不向目标站点发送 Referer
@@ -161,8 +175,8 @@ frontend/src/
 - 订阅行固定 32px 高，编辑/删除按钮用 `invisible → group-hover:visible` 常驻占位，hover 不改变行高与标题宽度
 - 侧边栏订阅搜索在客户端过滤 `display_title` / `custom_title` / `title` / `url`，不额外请求后端；
   搜索期间自动展开命中分组并禁用拖拽，避免在过滤结果里重排出错
-- 下拉菜单统一走 `BaseDropdown.vue`：菜单 Teleport 到 `body` 并用 `fixed` 定位，避免被 header / 侧边栏滚动容器裁切；
-  Esc 只关闭菜单、不连带关闭外层弹窗
+- 下拉选择器统一走 `BaseDropdown.vue`，操作类菜单（订阅管理 / 分组管理）统一走 `BaseActionMenu.vue`：
+  菜单 Teleport 到 `body` 并用 `fixed` 定位，避免被 header / 侧边栏滚动容器裁切；Esc 只关闭菜单、不连带关闭外层弹窗
 - 深色样式不要写成 `:global(.dark) .foo`：Vue scoped 转换会丢掉 `.foo`，只把规则落到 `<html>` 上；
   直接写 `.dark .foo` 即可（输入框深色适配就依赖这一点）
 

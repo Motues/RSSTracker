@@ -39,6 +39,7 @@ RSSTracker/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/     # 展示组件（Sidebar/AppHeader/ArticleList/ArticleCard/BaseDropdown/弹窗/StatusPanel/AppToast…）
+│   │   ├── i18n/           # 自研轻量 i18n：index.js + locales/{zh-CN,en-US}.js
 │   │   ├── composables/    # useToast useTheme useUiState useKeyboard
 │   │   ├── utils/format.js # 格式化 + 无 Referer 跳转
 │   │   ├── views/          # Login.vue / Dashboard.vue（状态编排层）
@@ -55,7 +56,7 @@ RSSTracker/
 
 - **订阅**：添加（粘贴网站首页会自动发现真实 feed 地址）、编辑链接/自定义标题、删除、分组（文件夹）与拖拽排序、批量操作、OPML 导入导出（保留层级）
 - **文章**：分页列表、按订阅源/分组/已读/收藏/关键词/时间范围筛选、排序、收藏、已读切换、三种视图（卡片/紧凑/标题）、按订阅源分组展示
-- **界面**：暗色模式（亮/暗/跟随系统）、键盘快捷键、界面偏好与滚动位置本地记忆、Toast 与确认弹窗
+- **界面**：简体中文 / English 切换（登录页、设置、顶栏，偏好本地记忆）、暗色模式（亮/暗/跟随系统）、键盘快捷键、界面偏好与滚动位置本地记忆、Toast 与确认弹窗
 - **维护**：并发抓取 + 失败重试退避 + 错误记录、失效订阅替代链接探测、抓取状态诊断面板、历史文章自动清理（删除后不会复活）
 - **设置**：顶栏齿轮打开「设置」弹窗，可改保留天数/范围、抓取并发数（按 CPU 与内存给建议）、抓取间隔（改完立即重排定时任务）
 
@@ -138,6 +139,11 @@ pnpm build            # 产物输出到 ../backend/dist
 - **状态集中在 `views/Dashboard.vue`**：子组件只接收 props、上抛事件，不引入额外状态管理库（不用 Pinia）
 - **不要用 `alert()` / `confirm()`**：统一用 `composables/useToast.js`（`toast.success/error/warn/info`、`await toast.confirm({...})`）
 - **外链必须不泄露 Referer**：用 `utils/format.js` 的 `openExternal()`，或 `<a target="_blank" rel="noreferrer noopener">`
+- **界面文案必须走 i18n**：组件模板用 `$t(key)`、脚本用 `t(key, params)`，不要硬编码可见中英文；
+  新文案同时补 `locales/zh-CN.js` 与 `locales/en-US.js`，并运行 `pnpm i18n:check`（校验 key/占位符/复数/未使用 key）
+- **语言偏好**存 `localStorage.rss_locale`（默认中文），切换时同步 `<html lang>`；新增语言只需加字典并注册到 `i18n/index.js`
+- **API 展示提示用稳定 key**：后端返回 `message_key` + `message_params`，`message` 仅保留兼容；设置页标签/建议依据由前端按结构化数据生成；
+  抓取错误详情 `last_error` 保持原文，不做翻译
 - **分组是扁平结构**：OPML 深层嵌套用 `父 / 子` 拼进分组名，不做树形层级
 - **搜索**：SQLite `LIKE`（标题 + 摘要），特殊字符用 `escapeLike()` 转义；量级很大时再考虑 FTS5
 - **改模型 = 改迁移**：新增字段走 `AutoMigrate`；**新增/修改唯一索引时必须手写迁移**（SQLite 不能直接改索引，
@@ -153,14 +159,14 @@ pnpm build            # 产物输出到 ../backend/dist
 
 ## 验证方式
 
-改动后至少做：`go vet ./...` + `go build` + `vite build`（产物进 `backend/dist`）。
+改动后至少做：`go vet ./...` + `go build` + `pnpm i18n:check` + `vite build`（产物进 `backend/dist`）。
 
 端到端回归用 `scripts/e2e/`（临时库 + 本地假 RSS 服务 + 无头 Chrome，不碰真实数据）：
 
 | 脚本 | 断言 |
 | --- | --- |
-| `api-test.ps1` | 127 项后端接口（含设置接口、墓碑防复活、保留范围） |
-| `cdp-test.mjs` | 62 项界面交互（真实点击、0 JS 运行时错误，含订阅源搜索、自绘下拉菜单、设置输入框深色适配、设置面板与移动端侧边栏布局） |
+| `api-test.ps1` | 132 项后端接口（含设置接口、墓碑防复活、保留范围） |
+| `cdp-test.mjs` | 78 项界面交互（真实点击、0 JS 运行时错误，含订阅源搜索、自绘下拉菜单、设置输入框深色适配、设置面板、移动端侧边栏布局与中英文切换） |
 | `migration-test.ps1` | 10 项旧库迁移 |
 | `screenshot.mjs` | 亮/暗/状态面板/设置/下拉菜单/移动端/移动端侧边栏/侧边栏搜索截图 |
 

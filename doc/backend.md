@@ -19,6 +19,7 @@ backend/
 │   ├── handler/        # 业务逻辑：handlers(登录/通用) articles feeds folders opml settings
 │   └── middleware/     # auth(JWT) cors ratelimit(登录限流)
 ├── internal/
+│   ├── apperr/         # 带本地化 key 的 error 类型（message_key / message_params）
 │   ├── database/       # 模型定义、连接初始化、结构迁移
 │   ├── service/        # rss(抓取/重试/并发) discover(自动发现) cleanup(历史清理)
 │   ├── settings/       # 运行时设置（保留策略/并发/抓取间隔）+ 服务器信息检测
@@ -30,6 +31,13 @@ backend/
 ```
 
 ## 关键实现
+
+### API 提示与错误 key
+
+- 需要前端展示的成功/失败提示都附带稳定的 `message_key` 与可选 `message_params`；`message` 保留为兼容旧客户端的可读兜底
+- `api/handler/messages.go` 提供 `withMessage` / `fail` / `failErr` 统一输出格式；`internal/apperr` 让校验错误和自动发现错误携带 key，无需前端解析中文
+- 设置接口的并发建议依据返回结构化 `recommend_reason_items`（`settings.reason.*` + 参数），保留中文 `recommend_reason` 兼容
+- 抓取失败写入 `feeds.last_error` 的仍是原始错误文本，不做本地化
 
 ### 数据库连接与迁移
 
@@ -68,6 +76,9 @@ backend/
 ### RSS 抓取（service/rss.go）
 
 - **条件请求**：携带 `If-Modified-Since`，服务端返回 `304` 时跳过解析与写库
+- **语法容错**：`parseFeedXML`（`service/feedparse.go`）先按 gofeed 原样解析，失败时尝试修复常见 XML 语法问题
+  （BOM/前导垃圾、非法字符与非法 UTF-8、裸 `&` 与 HTML 命名实体、未闭合/错配标签、未加引号属性、未闭合 CDATA 等）后重试；
+  修复成功会记录日志，仍失败才按解析失败处理。抓取与自动发现共用这套解析逻辑
 - **失败重试**：请求错误 / `5xx` / `429` 会在同一轮抓取内重试，最多 3 次并做指数退避；解析失败不重试
 - **失败计数**：只有整轮抓取结束后才记一次失败（`fail_count`、`last_error`），连续 5 次失败标记 `is_failed`
   并触发替代链接扫描；抓取成功会清零失败状态
@@ -83,7 +94,7 @@ backend/
 
 按以下顺序尝试，命中即返回：
 
-1. 目标地址本身就是合法 feed（校验响应体确实包含 `rss` / `feed` / `rdf:RDF` 且能被 gofeed 解析）
+1. 目标地址本身就是合法 feed（校验响应体确实包含 `rss` / `feed` / `rdf:RDF` 且能被容错解析器解析）
 2. 抓取目标页面，解析 `<link rel="alternate" type="application/rss+xml|atom+xml|feed+json">`
 3. 同目录下的常见文件名（`/blog` → `/blog/feed.xml`），再回退到站点根目录的常见路径
 4. 页面内形如 `rss` / `atom` / `feed` 的链接
