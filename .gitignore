@@ -16,8 +16,9 @@ log/
 *.log
 
 # environment variables
-# .env
-# .env.production
+.env
+.env.*
+!.env.example
 
 # macOS-specific files
 .DS_Store
