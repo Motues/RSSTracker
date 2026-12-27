@@ -120,8 +120,10 @@ func (l *LoginLimiter) Middleware() gin.HandlerFunc {
 		if locked, remaining := l.Locked(c.ClientIP()); locked {
 			minutes := int(remaining.Minutes()) + 1
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"code":    429,
-				"message": "登录失败次数过多，请 " + strconv.Itoa(minutes) + " 分钟后再试",
+				"code":           429,
+				"message":        "登录失败次数过多，请 " + strconv.Itoa(minutes) + " 分钟后再试",
+				"message_key":    "api.login.tooManyAttempts",
+				"message_params": gin.H{"minutes": minutes, "count": minutes},
 			})
 			c.Abort()
 			return

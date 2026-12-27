@@ -2,10 +2,10 @@ package handler
 
 import (
 	"net/http"
-	"runtime"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
 	"rss-tracker-backend/internal/settings"
+	"runtime"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -45,7 +45,8 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	h.DB.Model(&database.Article{}).Count(&articleCount)
 	h.DB.Model(&database.ArticleTombstone{}).Count(&removedCount)
 
-	recommended, reason := settings.RecommendConcurrency(system, int(feedCount))
+	recommended, reasonItems := settings.RecommendConcurrencyDetails(system, int(feedCount))
+	_, reason := settings.RecommendConcurrency(system, int(feedCount))
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,
@@ -79,6 +80,7 @@ func (h *Handler) GetSettings(c *gin.Context) {
 			},
 			"recommended_concurrency": recommended,
 			"recommend_reason":        reason,
+			"recommend_reason_items":  reasonItems,
 		},
 	})
 }
@@ -92,12 +94,12 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		FetchInterval    *string `json:"fetch_interval"`
 	}
 	if err := c.ShouldBindJSON(&json); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "请求格式不正确"})
+		fail(c, http.StatusBadRequest, "请求格式不正确", "api.errors.invalidRequest", nil)
 		return
 	}
 
 	if h.Settings == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "设置存储不可用"})
+		fail(c, http.StatusInternalServerError, "设置存储不可用", "api.errors.settingsUnavailable", nil)
 		return
 	}
 
@@ -117,13 +119,13 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	}
 
 	if err := settings.Validate(next); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": err.Error()})
+		failErr(c, http.StatusBadRequest, err.Error(), "api.errors.invalidRequest", err)
 		return
 	}
 
 	saved, err := h.Settings.Update(next)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "保存设置失败: " + err.Error()})
+		fail(c, http.StatusInternalServerError, "保存设置失败: "+err.Error(), "api.errors.saveSettingsFailed", map[string]any{"detail": err.Error()})
 		return
 	}
 
@@ -133,21 +135,26 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	// 抓取间隔变了就重排定时任务，不用重启
 	rescheduled := false
 	message := "设置已保存"
+	key := "api.settings.saved"
+	var params map[string]any
 	if saved.FetchInterval != previous.FetchInterval && h.Scheduler != nil {
 		if err := h.Scheduler.UpdateFetchInterval(saved.FetchInterval); err != nil {
 			message = "设置已保存，但重排抓取任务失败：" + err.Error()
+			key = "api.settings.savedRescheduleFailed"
+			params = map[string]any{"error": err.Error()}
 		} else {
 			rescheduled = true
 			message = "设置已保存，抓取间隔已生效"
+			key = "api.settings.savedRescheduled"
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": message,
 		"data": gin.H{
 			"settings":    saved,
 			"rescheduled": rescheduled,
 		},
-	})
+	}, key, params))
 }

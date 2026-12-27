@@ -153,7 +153,7 @@ func (h *Handler) GetArticles(c *gin.Context) {
 
 	cursorPubDate, cursorID, hasCursor, ok := parseArticleCursor(c.Query("cursor"))
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "分页游标不合法"})
+		fail(c, http.StatusBadRequest, "分页游标不合法", "api.errors.invalidCursor", nil)
 		return
 	}
 	// 分组视图一次取完（前端固定 page=1、size=300），不做游标分页
@@ -165,7 +165,7 @@ func (h *Handler) GetArticles(c *gin.Context) {
 
 	var total int64
 	if err := h.DB.Model(&database.Article{}).Scopes(scope).Count(&total).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "查询文章失败"})
+		fail(c, http.StatusInternalServerError, "查询文章失败", "api.errors.queryArticlesFailed", nil)
 		return
 	}
 
@@ -198,7 +198,7 @@ func (h *Handler) GetArticles(c *gin.Context) {
 
 	var articles []database.Article
 	if err := query.Find(&articles).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "查询文章失败"})
+		fail(c, http.StatusInternalServerError, "查询文章失败", "api.errors.queryArticlesFailed", nil)
 		return
 	}
 
@@ -263,7 +263,8 @@ func (h *Handler) decorateArticles(articles []database.Article) []articleDTO {
 				dto.FolderName = folderNames[*f.FolderID]
 			}
 		} else {
-			dto.FeedTitle = "未知订阅源"
+			// 订阅源缺失时由前端按当前语言显示兜底标题
+			dto.FeedTitle = ""
 		}
 		items = append(items, dto)
 	}
@@ -284,13 +285,13 @@ func (h *Handler) folderNameMap() map[uint]string {
 func (h *Handler) MarkRead(c *gin.Context) {
 	id, ok := pathUint(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "文章 ID 不合法"})
+		fail(c, http.StatusBadRequest, "文章 ID 不合法", "api.errors.articleIdInvalid", nil)
 		return
 	}
 
 	var article database.Article
 	if err := h.DB.First(&article, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Article not found"})
+		fail(c, http.StatusNotFound, "Article not found", "api.errors.articleNotFound", nil)
 		return
 	}
 	if !article.IsRead {
@@ -298,19 +299,19 @@ func (h *Handler) MarkRead(c *gin.Context) {
 		h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).
 			UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - 1, 0)"))
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Article marked as read"})
+	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Article marked as read"}, "api.article.markedRead", map[string]any{"count": 1}))
 }
 
 func (h *Handler) MarkUnread(c *gin.Context) {
 	id, ok := pathUint(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "文章 ID 不合法"})
+		fail(c, http.StatusBadRequest, "文章 ID 不合法", "api.errors.articleIdInvalid", nil)
 		return
 	}
 
 	var article database.Article
 	if err := h.DB.First(&article, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Article not found"})
+		fail(c, http.StatusNotFound, "Article not found", "api.errors.articleNotFound", nil)
 		return
 	}
 	if article.IsRead {
@@ -318,32 +319,34 @@ func (h *Handler) MarkUnread(c *gin.Context) {
 		h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).
 			UpdateColumn("unread_count", gorm.Expr("unread_count + 1"))
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Article marked as unread"})
+	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Article marked as unread"}, "api.article.markedUnread", nil))
 }
 
 // setStarred 收藏 / 取消收藏
 func (h *Handler) setStarred(c *gin.Context, starred bool) {
 	id, ok := pathUint(c, "id")
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "文章 ID 不合法"})
+		fail(c, http.StatusBadRequest, "文章 ID 不合法", "api.errors.articleIdInvalid", nil)
 		return
 	}
 
 	var article database.Article
 	if err := h.DB.First(&article, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Article not found"})
+		fail(c, http.StatusNotFound, "Article not found", "api.errors.articleNotFound", nil)
 		return
 	}
 	if err := h.DB.Model(&article).Update("is_starred", starred).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "操作失败"})
+		fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
 		return
 	}
 
 	message := "已取消收藏"
+	key := "api.article.unstarred"
 	if starred {
 		message = "已收藏"
+		key = "api.article.starred"
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 200, "message": message, "data": gin.H{"is_starred": starred}})
+	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": message, "data": gin.H{"is_starred": starred}}, key, nil))
 }
 
 func (h *Handler) StarArticle(c *gin.Context)   { h.setStarred(c, true) }
@@ -361,18 +364,18 @@ func (h *Handler) MarkAllRead(c *gin.Context) {
 		Select("feed_id, COUNT(*) as cnt").
 		Where("is_read = ?", false).
 		Group("feed_id").Scan(&rows).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "操作失败"})
+		fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
 		return
 	}
 
 	if len(rows) == 0 {
-		c.JSON(http.StatusOK, gin.H{"code": 200, "message": "没有需要标记的文章", "data": gin.H{"affected": 0}})
+		c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "没有需要标记的文章", "data": gin.H{"affected": 0}}, "api.article.noneToMark", nil))
 		return
 	}
 
 	if err := h.DB.Model(&database.Article{}).Scopes(scope).
 		Where("is_read = ?", false).Update("is_read", true).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "操作失败"})
+		fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
 		return
 	}
 
@@ -383,9 +386,9 @@ func (h *Handler) MarkAllRead(c *gin.Context) {
 			UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - ?, 0)", row.Cnt))
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": "已标记为已读",
 		"data":    gin.H{"affected": affected},
-	})
+	}, "api.article.markedRead", map[string]any{"count": affected}))
 }

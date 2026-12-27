@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"rss-tracker-backend/config"
+	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
 
 	"github.com/robfig/cron/v3"
@@ -159,13 +160,13 @@ func (s *Store) Update(next Settings) (Settings, error) {
 // Validate 校验设置取值（严格：越界直接报错，不做静默夹取）
 func Validate(next Settings) error {
 	if next.RetentionDays < 0 || next.RetentionDays > MaxRetentionDays {
-		return fmt.Errorf("保留天数需要在 0（不自动清理）到 %d 之间", MaxRetentionDays)
+		return apperr.New("api.errors.retentionDaysOutOfRange", fmt.Sprintf("保留天数需要在 0（不自动清理）到 %d 之间", MaxRetentionDays), map[string]any{"max": MaxRetentionDays})
 	}
 	if next.RetentionScope != ScopeRead && next.RetentionScope != ScopeAll {
-		return fmt.Errorf("保留范围只能是 %s 或 %s", ScopeRead, ScopeAll)
+		return apperr.New("api.errors.invalidRetentionScope", fmt.Sprintf("保留范围只能是 %s 或 %s", ScopeRead, ScopeAll), map[string]any{"read": ScopeRead, "all": ScopeAll})
 	}
 	if next.FetchConcurrency < MinConcurrency || next.FetchConcurrency > MaxConcurrency {
-		return fmt.Errorf("并发数需要在 %d 到 %d 之间", MinConcurrency, MaxConcurrency)
+		return apperr.New("api.errors.concurrencyOutOfRange", fmt.Sprintf("并发数需要在 %d 到 %d 之间", MinConcurrency, MaxConcurrency), map[string]any{"min": MinConcurrency, "max": MaxConcurrency})
 	}
 	if _, err := NormalizeInterval(next.FetchInterval); err != nil {
 		return err
@@ -198,17 +199,17 @@ func normalizeForSave(next Settings) Settings {
 func NormalizeInterval(value string) (string, error) {
 	spec := strings.TrimSpace(value)
 	if spec == "" {
-		return "", errors.New("抓取间隔不能为空")
+		return "", apperr.New("api.errors.intervalRequired", "抓取间隔不能为空", nil)
 	}
 	// "8h" 这种简写补成 "@every 8h"；标准的 5 段 cron 表达式原样保留
 	if !strings.HasPrefix(spec, "@") && strings.Count(spec, " ") < 4 {
 		spec = "@every " + spec
 	}
 	if _, err := cron.ParseStandard(spec); err != nil {
-		return "", errors.New("抓取间隔格式不正确，示例：30m、8h、@every 8h")
+		return "", apperr.New("api.errors.invalidInterval", "抓取间隔格式不正确，示例：30m、8h、@every 8h", nil)
 	}
 	if duration, ok := everyDuration(spec); ok && duration < time.Duration(MinIntervalMinutes)*time.Minute {
-		return "", fmt.Errorf("抓取间隔不能小于 %d 分钟", MinIntervalMinutes)
+		return "", apperr.New("api.errors.intervalTooShort", fmt.Sprintf("抓取间隔不能小于 %d 分钟", MinIntervalMinutes), map[string]any{"min": MinIntervalMinutes})
 	}
 	return spec, nil
 }

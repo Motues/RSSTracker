@@ -9,11 +9,11 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
 	"strings"
 	"time"
 
-	"github.com/mmcdole/gofeed"
 	"gorm.io/gorm"
 )
 
@@ -49,21 +49,24 @@ var (
 	feedBodyRe = regexp.MustCompile(`(?is)<(rss|feed|rdf:RDF)[\s>]`)
 )
 
+// ErrNoFeedFound 未找到可用订阅链接
+var ErrNoFeedFound = apperr.New("api.errors.noFeedFound", "未找到有效的 RSS 订阅链接", nil)
+
 // NormalizeFeedURL 补全协议并做基本校验
 func NormalizeFeedURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", fmt.Errorf("请输入订阅链接")
+		return "", apperr.New("api.errors.feedUrlRequired", "请输入订阅链接", nil)
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {
-		return "", fmt.Errorf("链接格式不正确")
+		return "", apperr.New("api.errors.invalidUrlFormat", "链接格式不正确", nil)
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", fmt.Errorf("仅支持 http/https 链接")
+		return "", apperr.New("api.errors.unsupportedScheme", "仅支持 http/https 链接", nil)
 	}
 	return parsed.String(), nil
 }
@@ -104,7 +107,7 @@ func ProbeFeed(ctx context.Context, rawURL string) bool {
 		return false
 	}
 
-	if _, err := gofeed.NewParser().ParseString(string(body)); err != nil {
+	if _, _, err := parseFeedXML(body); err != nil {
 		return false
 	}
 	return true
@@ -148,7 +151,7 @@ func DiscoverFeedURL(raw string) (string, bool, error) {
 func feedCandidates(ctx context.Context, target string) ([]string, error) {
 	parsed, err := url.Parse(target)
 	if err != nil {
-		return nil, fmt.Errorf("链接格式不正确")
+		return nil, apperr.New("api.errors.invalidUrlFormat", "链接格式不正确", nil)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
@@ -160,17 +163,17 @@ func feedCandidates(ctx context.Context, target string) ([]string, error) {
 
 	resp, err := scanClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("无法访问该地址: %w", err)
+		return nil, apperr.Wrap("api.errors.unreachableAddressDetail", "无法访问该地址: "+err.Error(), map[string]any{"detail": err.Error()}, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("该地址返回 HTTP %d", resp.StatusCode)
+		return nil, apperr.New("api.errors.httpStatus", fmt.Sprintf("该地址返回 HTTP %d", resp.StatusCode), map[string]any{"status": resp.StatusCode})
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBytes))
 	if err != nil {
-		return nil, fmt.Errorf("读取页面内容失败: %w", err)
+		return nil, apperr.Wrap("api.errors.readPageFailed", "读取页面内容失败: "+err.Error(), map[string]any{"detail": err.Error()}, err)
 	}
 
 	var candidates []string
@@ -271,7 +274,8 @@ func joinURLPath(scheme, host, dir, file string) string {
 }
 
 // parseAttrs 解析标签内的属性键值对
-func parseAttrs(tag string) map[string]string {	attrs := map[string]string{}
+func parseAttrs(tag string) map[string]string {
+	attrs := map[string]string{}
 	for _, m := range attrRe.FindAllStringSubmatch(tag, -1) {
 		key := strings.ToLower(m[1])
 		value := m[2]

@@ -139,26 +139,26 @@ func collectOpmlFeeds(outlines []opmlOutline, path []string) []opmlFeedEntry {
 func (h *Handler) ImportFeeds(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "请上传 OPML 文件"})
+		fail(c, http.StatusBadRequest, "请上传 OPML 文件", "api.errors.uploadOpmlRequired", nil)
 		return
 	}
 
 	f, err := file.Open()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "无法读取文件"})
+		fail(c, http.StatusBadRequest, "无法读取文件", "api.errors.readFileFailed", nil)
 		return
 	}
 	defer f.Close()
 
 	var doc opmlDoc
 	if err := xml.NewDecoder(f).Decode(&doc); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "OPML 格式解析失败"})
+		fail(c, http.StatusBadRequest, "OPML 格式解析失败", "api.errors.opmlParseFailed", nil)
 		return
 	}
 
 	entries := collectOpmlFeeds(doc.Body.Outlines, nil)
 	if len(entries) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "未找到 RSS 订阅链接"})
+		fail(c, http.StatusBadRequest, "未找到 RSS 订阅链接", "api.errors.noFeedLinksFound", nil)
 		return
 	}
 
@@ -221,7 +221,7 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "导入失败: " + err.Error()})
+		fail(c, http.StatusInternalServerError, "导入失败: "+err.Error(), "api.errors.importFailed", map[string]any{"detail": err.Error()})
 		return
 	}
 
@@ -234,7 +234,7 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 		}(newFeeds)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": fmt.Sprintf("导入完成：新增 %d 个，跳过 %d 个（已存在），新建分组 %d 个", imported, skipped, len(folderSet)),
 		"data": gin.H{
@@ -244,5 +244,9 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 			"fetch_started":   len(newFeeds) > 0,
 			"background_sync": len(newFeeds),
 		},
-	})
+	}, "api.opml.imported", map[string]any{
+		"imported":    imported,
+		"skipped":     skipped,
+		"new_folders": len(folderSet),
+	}))
 }

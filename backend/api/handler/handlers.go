@@ -61,7 +61,7 @@ func (h *Handler) Login(c *gin.Context) {
 
 	// 1. 检查 JSON 绑定
 	if err := c.ShouldBindJSON(&json); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid request format"})
+		fail(c, http.StatusBadRequest, "Invalid request format", "api.errors.invalidRequest", nil)
 		return
 	}
 
@@ -75,23 +75,30 @@ func (h *Handler) Login(c *gin.Context) {
 		log.Printf("[Login Error] 登录失败 IP=%s 用户=%s", ip, json.Username)
 
 		message := "Invalid username or password"
+		key := "api.login.invalidCredentials"
+		var params gin.H
 		if h.Limiter != nil && h.Limiter.Enabled() {
 			if locked, remaining := h.Limiter.Locked(ip); locked {
-				message = "用户名或密码错误，账号已被临时锁定，请 " + strconv.Itoa(int(remaining.Minutes())+1) + " 分钟后再试"
+				minutes := int(remaining.Minutes()) + 1
+				message = "用户名或密码错误，账号已被临时锁定，请 " + strconv.Itoa(minutes) + " 分钟后再试"
+				key = "api.login.locked"
+				params = gin.H{"minutes": minutes, "count": minutes}
 			} else if remaining := h.Limiter.Remaining(ip); remaining > 0 {
 				message = "用户名或密码错误，还可尝试 " + strconv.Itoa(remaining) + " 次"
+				key = "api.login.invalidCredentialsRemaining"
+				params = gin.H{"remaining": remaining}
 			} else {
 				message = "用户名或密码错误"
 			}
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": message})
+		fail(c, http.StatusBadRequest, message, key, params)
 		return
 	}
 
 	token, err := utils.GenerateToken(json.Username, h.Config.JWTSecret)
 	if err != nil {
 		log.Printf("[Login Error] Token generation failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal error"})
+		fail(c, http.StatusInternalServerError, "Internal error", "api.errors.internal", nil)
 		return
 	}
 
@@ -99,7 +106,7 @@ func (h *Handler) Login(c *gin.Context) {
 		h.Limiter.Reset(ip)
 	}
 	log.Printf("[Login Success] User: %s", json.Username)
-	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "Login successfully", "token": token})
+	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Login successfully", "token": token}, "api.login.success", nil))
 }
 
 // ---------- 通用小工具 ----------

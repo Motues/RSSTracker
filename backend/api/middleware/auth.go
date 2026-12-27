@@ -12,7 +12,7 @@ func AuthMiddleware(secretKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "Invalid token"})
+			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "Invalid token", "message_key": "api.errors.invalidToken"})
 			c.Abort()
 			return
 		}
@@ -25,7 +25,7 @@ func AuthMiddleware(secretKey string) gin.HandlerFunc {
 		if token != nil && token.Valid {
 			c.Next()
 		} else {
-			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "Invalid token"})
+			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "Invalid token", "message_key": "api.errors.invalidToken"})
 			c.Abort()
 		}
 	}

@@ -113,7 +113,7 @@ func main() {
 	r.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if strings.HasPrefix(path, "/api") {
-			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "API route not found"})
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "API route not found", "message_key": "api.errors.routeNotFound"})
 			return
 		}
 		// 返回前端入口文件
