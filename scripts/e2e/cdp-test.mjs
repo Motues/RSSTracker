@@ -1,6 +1,6 @@
 // 前端端到端测试：通过 Chrome DevTools Protocol 驱动无头浏览器
 // 覆盖：登录、列表渲染、订阅源搜索、文章搜索、自绘下拉菜单、排序、时间范围、收藏、视图切换、
-//       分组视图、暗色模式、设置输入框深色适配、快捷键、批量多选
+//       分组视图、暗色模式、设置输入框深色适配、快捷键、批量多选、中英文切换
 const BASE = 'http://127.0.0.1:14080'
 const DEBUG = 'http://127.0.0.1:9222'
 const FEED = 'http://127.0.0.1:18081'
@@ -197,6 +197,11 @@ async function main() {
   // ---------- 登录页 ----------
   await cdp.send('Page.navigate', { url: BASE + '/#/login' })
   await cdp.waitFor(`!!document.querySelector('input[type=password]')`, '登录表单')
+  // 清掉上次运行可能留下的语言偏好，保证中文界面回归从默认状态开始
+  await cdp.evaluate(`localStorage.removeItem('rss_locale')`)
+  await cdp.send('Page.reload')
+  await cdp.waitFor(`!!document.querySelector('input[type=password]')`, '登录表单')
+  check('默认界面语言为中文', await cdp.evaluate(`document.documentElement.lang === 'zh-CN' && !localStorage.getItem('rss_locale')`))
   check('登录页渲染出表单', true)
   check('登录页有 no-referrer meta', await cdp.evaluate(`document.querySelector('meta[name="referrer"]')?.content === 'no-referrer'`))
   check('登录页声明了 favicon', await cdp.evaluate(`!!document.querySelector('link[rel="icon"]')`))
@@ -341,7 +346,7 @@ async function main() {
   }
   check('主题切换改变了 html class', darkChanged, `${darkBefore} -> 未变化`)
   check('主题写入 localStorage', await cdp.evaluate(`['light','dark','system'].includes(localStorage.getItem('rss_theme'))`))
-  check('切换后卡片仍有暗色类', await cdp.evaluate(`!!document.querySelector('a[data-article-index]')?.className.includes('dark:bg-gray-800')`))
+  check('切换后卡片仍有暗色类', await cdp.evaluate(`!!document.querySelector('a[data-article-index]')?.className.includes('dark:bg-neutral-900')`))
 
   // ---------- 快捷键 ----------
   await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true })), true`)
@@ -388,7 +393,7 @@ async function main() {
     if (!wasDark) root.classList.remove('dark');
     return bg;
   })()`)
-  check('设置输入框适配深色模式', darkInputBg === 'rgb(17, 24, 39)', darkInputBg)
+  check('设置输入框适配深色模式', darkInputBg === 'rgb(10, 10, 10)', darkInputBg)
 
   await cdp.waitFor(
     `(() => { const b = Array.from(document.querySelectorAll('button')).find(x => x.textContent.trim() === '保存'); return !!b && !b.disabled; })()`,
@@ -494,6 +499,44 @@ async function main() {
   await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
   await cdp.send('Emulation.clearDeviceMetricsOverride')
   await sleep(500)
+
+  // ---------- 中英文切换 ----------
+  const switchedToEnglish = await cdp.evaluate(`(() => {
+    const btn = Array.from(document.querySelectorAll('header button')).find(b => b.querySelector('.ph-globe'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`)
+  await cdp.waitFor(`document.querySelector('aside')?.textContent.includes('All articles')`, '切换英文界面')
+  check('顶栏快捷切换英文', switchedToEnglish)
+  check('切换后 html lang 更新为英文', await cdp.evaluate(`document.documentElement.lang === 'en-US'`))
+  check('英文界面文案生效', await cdp.evaluate(`document.querySelector('aside').textContent.includes('Starred') && document.querySelector('header p').textContent.includes('article') && !document.body.textContent.includes('全部文章')`))
+  check('语言偏好写入 localStorage', await cdp.evaluate(`localStorage.getItem('rss_locale') === 'en-US'`))
+
+  await cdp.send('Page.reload')
+  await cdp.waitFor(`!!document.querySelector('aside') && document.querySelector('aside').textContent.includes('All articles')`, '刷新后保持英文')
+  check('刷新后保持英文', true)
+  check('刷新后 html lang 保持英文', await cdp.evaluate(`document.documentElement.lang === 'en-US'`))
+
+  await cdp.evaluate(clickByTitle('Settings'))
+  await cdp.waitFor(`document.body.textContent.includes('Article retention')`, '英文设置面板')
+  check('设置面板提供语言切换入口', await cdp.evaluate(`document.body.textContent.includes('Interface language') && Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '简体中文')`))
+  await cdp.evaluate(clickByText('简体中文'))
+  await cdp.waitFor(`document.body.textContent.includes('历史文章保留')`, '设置面板切回中文')
+  check('设置面板可切回中文', await cdp.evaluate(`document.documentElement.lang === 'zh-CN' && localStorage.getItem('rss_locale') === 'zh-CN'`))
+  await cdp.evaluate(`(() => { const btn = document.querySelector('button[title="关闭"]'); if (btn) btn.click(); return true })()`)
+  await cdp.waitFor(`!document.body.textContent.includes('历史文章保留')`, '关闭设置面板')
+
+  // 登录页也能切换语言，测试结束恢复为默认中文
+  await cdp.evaluate(`localStorage.removeItem('rss_token'), location.hash = '#/login', true`)
+  await cdp.waitFor(`!!document.querySelector('input[type=password]')`, '返回登录页')
+  check('登录页提供语言切换', await cdp.evaluate(`Array.from(document.querySelectorAll('button')).some(b => (b.getAttribute('title') || '').includes('English'))`))
+  await cdp.evaluate(clickByTitle('切换到'))
+  await cdp.waitFor(`document.body.textContent.includes('Sign in')`, '登录页切换英文')
+  check('登录页可切换英文', await cdp.evaluate(`document.documentElement.lang === 'en-US' && localStorage.getItem('rss_locale') === 'en-US'`))
+  await cdp.evaluate(clickByTitle('Switch to'))
+  await cdp.waitFor(`document.body.textContent.includes('登录')`, '登录页切回中文')
+  check('登录页可切回中文', await cdp.evaluate(`document.documentElement.lang === 'zh-CN' && localStorage.getItem('rss_locale') === 'zh-CN'`))
 
   // ---------- 控制台错误 ----------
   const realErrors = cdp.errors.filter(e => !e.includes('unpkg.com') && !e.includes('favicon'))
