@@ -8,6 +8,12 @@ import (
 	"github.com/joho/godotenv"
 )
 
+// 默认管理员账号：没有通过环境变量或界面修改时使用。
+const (
+	DefaultUsername = "admin"
+	DefaultPassword = "password"
+)
+
 type Config struct {
 	AppUsername string
 	AppPassword string
@@ -40,8 +46,8 @@ func LoadConfig() *Config {
 
 	return &Config{
 		// 优先从环境变量读取，如果不存在则使用代码中的默认值
-		AppUsername: getEnv("RSS_USER", "admin"),
-		AppPassword: getEnv("RSS_PASS", "password"),
+		AppUsername: getEnv("RSS_USER", DefaultUsername),
+		AppPassword: getEnv("RSS_PASS", DefaultPassword),
 		DBPath:      getEnv("DB_PATH", "./data/rss.db"),
 		JWTSecret:   getEnv("JWT_SECRET", "default-secret-key"),
 		StaticPath:  getEnv("STATIC_PATH", "./dist"),

@@ -14,7 +14,7 @@ Vue 3 SPA 提供界面。支持订阅分组、文章搜索/筛选/收藏、暗�
 | 后端 | Go 1.25 + Gin |
 | 前端 | Vue 3 + Vue Router（Hash 路由）+ Tailwind CSS（`darkMode: 'class'`）+ Vite |
 | 数据库 | SQLite（GORM + `glebarez/sqlite` 纯 Go 驱动，WAL 模式） |
-| 认证 | JWT（HS256，1 小时）+ 登录失败 IP 限流 |
+| 认证 | JWT（HS256，1 小时）+ 登录失败 IP 限流 + 后台可改账号密码（bcrypt 哈希，默认 admin/password） |
 | RSS 解析 | gofeed |
 | 定时任务 | robfig/cron/v3 |
 | 部署 | 前后端同域：后端托管 `backend/dist` 构建产物 |
@@ -25,11 +25,12 @@ Vue 3 SPA 提供界面。支持订阅分组、文章搜索/筛选/收藏、暗�
 RSSTracker/
 ├── backend/
 │   ├── api/
-│   │   ├── handler/        # handlers(登录/通用) articles feeds folders opml settings
+│   │   ├── handler/        # handlers(登录/通用/账号) articles feeds folders opml settings
 │   │   └── middleware/     # auth(JWT) cors ratelimit(登录限流)
 │   ├── config/             # 环境变量配置（作为运行时设置的默认值）
 │   ├── internal/
 │   │   ├── database/       # models.go(模型) db.go(连接 + 结构迁移)
+│   │   ├── account/        # 管理员账号：默认凭据、bcrypt 哈希、落库与修改
 │   │   ├── service/        # rss(抓取/重试/并发) discover(自动发现) cleanup(清理)
 │   │   ├── settings/       # 运行时设置(保留策略/并发/间隔) + 服务器信息检测
 │   │   └── timer/          # cron.go 定时抓取 + 定时清理（抓取间隔可运行时重排）
@@ -58,7 +59,7 @@ RSSTracker/
 - **文章**：分页列表、按订阅源/分组/已读/收藏/关键词/时间范围筛选、排序、收藏、已读切换、三种视图（卡片/紧凑/标题）、按订阅源分组展示
 - **界面**：简体中文 / English 切换（登录页、设置、顶栏，偏好本地记忆）、暗色模式（亮/暗/跟随系统）、键盘快捷键、界面偏好与滚动位置本地记忆、Toast 与确认弹窗
 - **维护**：并发抓取 + 失败重试退避 + 错误记录、失效订阅替代链接探测、抓取状态诊断面板、历史文章自动清理（删除后不会复活）
-- **设置**：顶栏齿轮打开「设置」弹窗，可改保留天数/范围、抓取并发数（按 CPU 与内存给建议）、抓取间隔（改完立即重排定时任务）
+- **设置**：顶栏齿轮打开「设置」弹窗，可改管理员用户名/密码、保留天数/范围、抓取并发数（按 CPU 与内存给建议）、抓取间隔（改完立即重排定时任务）；默认账号密码登录时提醒修改
 
 ## 数据库设计
 
@@ -88,7 +89,8 @@ RSSTracker/
 ### `settings`（运行时设置）
 
 `name`(主键) / `value` 键值对：`retention_days` / `retention_scope`(read|all) /
-`fetch_concurrency`(1-32) / `fetch_interval`。环境变量只是默认值，界面里改过的值落库并立即生效。
+`fetch_concurrency`(1-32) / `fetch_interval` / `account_username` / `account_password_hash`。
+环境变量只是默认值，界面里改过的值落库并立即生效；账号未改过时回退 `RSS_USER` / `RSS_PASS` 或默认 `admin` / `password`。
 
 ## 开发指南
 
@@ -119,7 +121,7 @@ pnpm build            # 产物输出到 ../backend/dist
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `RSS_USER` / `RSS_PASS` | `admin` / `password` | 管理员账号（明文比对） |
+| `RSS_USER` / `RSS_PASS` | `admin` / `password` | 管理员初始账号（设置页修改后落库优先，密码哈希保存） |
 | `DB_PATH` | `./data/rss.db` | SQLite 路径 |
 | `JWT_SECRET` | `default-secret-key` | JWT 签名密钥 |
 | `STATIC_PATH` | `./dist` | 前端产物目录 |

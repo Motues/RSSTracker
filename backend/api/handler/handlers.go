@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/config"
+	"rss-tracker-backend/internal/account"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
 	"rss-tracker-backend/internal/settings"
@@ -25,6 +26,8 @@ type Handler struct {
 	DB      *gorm.DB
 	Config  *config.Config
 	Limiter *middleware.LoginLimiter
+	// Account 管理员账号（用户名 / 密码哈希），未初始化时登录回退到环境变量配置
+	Account *account.Store
 	// Settings 运行时设置（保留天数 / 保留范围 / 并发数 / 抓取间隔）
 	Settings *settings.Store
 	// Scheduler 修改抓取间隔后立即重排定时任务，可为 nil
@@ -68,7 +71,7 @@ func (h *Handler) Login(c *gin.Context) {
 	ip := c.ClientIP()
 
 	// 2. 检查凭据
-	if json.Username != h.Config.AppUsername || json.Password != h.Config.AppPassword {
+	if !h.validCredentials(json.Username, json.Password) {
 		if h.Limiter != nil {
 			h.Limiter.Fail(ip)
 		}
@@ -105,8 +108,25 @@ func (h *Handler) Login(c *gin.Context) {
 	if h.Limiter != nil {
 		h.Limiter.Reset(ip)
 	}
+	usingDefault := json.Username == config.DefaultUsername && json.Password == config.DefaultPassword
 	log.Printf("[Login Success] User: %s", json.Username)
-	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Login successfully", "token": token}, "api.login.success", nil))
+	c.JSON(http.StatusOK, withMessage(gin.H{
+		"code":                      200,
+		"message":                   "Login successfully",
+		"token":                     token,
+		"using_default_credentials": usingDefault,
+	}, "api.login.success", nil))
+}
+
+// validCredentials 优先使用持久化账号校验；没有账号存储时回退到环境变量配置。
+func (h *Handler) validCredentials(username, password string) bool {
+	if h.Account != nil {
+		return h.Account.Verify(username, password)
+	}
+	if h.Config == nil {
+		return false
+	}
+	return username == h.Config.AppUsername && password == h.Config.AppPassword
 }
 
 // ---------- 通用小工具 ----------

@@ -17,6 +17,7 @@
 - **Forgiving feed parsing.** If a feed has common XML syntax problems — stray `&`, HTML entities, illegal control characters, unquoted attributes, or unclosed tags/CDATA — RSSTracker repairs what it can before giving up and reports unresolved errors in diagnostics.
 - **Automatic cleanup that sticks.** Old articles are cleaned up on a schedule (default: read articles older than 30 days; unread and starred items are kept by default). Cleaned-up entries are remembered, so they do not come back as unread on the next fetch.
 - **Settings that apply immediately.** Retention period and scope, fetch concurrency, and fetch interval can be changed from the Settings dialog and survive restarts. Environment variables are just the defaults.
+- **Account credentials you can change.** The administrator username and password can be updated from the Settings dialog; the password is stored as a salted hash and takes precedence over environment defaults. Signing in with the factory defaults (`admin` / `password`) opens a reminder to change them.
 - **Private by default.** Articles open on the original website rather than inside the app, and external links never send a Referer.
 - **Bilingual interface.** Switch between 简体中文 and English on the login page, in Settings, or from the header; interface copy and API feedback switch immediately, and the choice is remembered in the browser.
 - **Comfortable on every screen.** Light, dark, and system themes; a mobile-friendly drawer sidebar; remembered view, filters, and scroll position; toast notifications instead of browser alerts.
@@ -100,8 +101,8 @@ Set these as environment variables or in `backend/.env`:
 
 | Variable | Description | Default |
 |---|---|---|
-| `RSS_USER` | Administrator username | `admin` |
-| `RSS_PASS` | Administrator password | `password` |
+| `RSS_USER` | Initial administrator username (changeable in Settings) | `admin` |
+| `RSS_PASS` | Initial administrator password (changeable in Settings) | `password` |
 | `JWT_SECRET` | Secret used to sign login tokens | `default-secret-key` |
 | `DB_PATH` | SQLite database file | `./data/rss.db` |
 | `STATIC_PATH` | Frontend static files directory | `./dist` |
@@ -109,7 +110,7 @@ Set these as environment variables or in `backend/.env`:
 | `FETCH_CONCURRENCY` | Number of feeds fetched in parallel (1–32) | `4` |
 | `ARTICLE_RETENTION_DAYS` | Days to keep history; `0` disables automatic cleanup | `30` |
 
-Fetch interval, concurrency, and retention can also be changed in the Settings dialog. Values changed there are saved in the database and take precedence over the environment defaults.
+Fetch interval, concurrency, and retention can also be changed in the Settings dialog. Values changed there are saved in the database and take precedence over the environment defaults. The administrator username and password can be changed there too: saved credentials are stored as a salted hash and override `RSS_USER` / `RSS_PASS` on the next sign-in.
 
 Change the default credentials and `JWT_SECRET` before exposing an instance to the internet, and put it behind an HTTPS reverse proxy when needed.
 

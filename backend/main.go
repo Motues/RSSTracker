@@ -7,6 +7,7 @@ import (
 	"rss-tracker-backend/api/handler"
 	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/config"
+	"rss-tracker-backend/internal/account"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
 	"rss-tracker-backend/internal/settings"
@@ -30,6 +31,12 @@ func main() {
 	// 运行时设置：环境变量作为默认值，数据库里保存的优先
 	settingStore := settings.NewStore(database.DB, cfg)
 
+	// 管理员账号：环境变量作为初始默认值，界面修改后落库并优先于环境变量
+	accountStore, err := account.NewStore(database.DB, cfg)
+	if err != nil {
+		log.Fatalf("Failed to initialize account store: %v", err)
+	}
+
 	// 抓取连接池按并发数初始化
 	service.ConfigureConcurrency(settingStore.Get().FetchConcurrency)
 
@@ -44,6 +51,7 @@ func main() {
 	h := &handler.Handler{
 		DB:        database.DB,
 		Config:    cfg, // 传递配置以便在 Login 中校验用户名密码
+		Account:   accountStore,
 		Settings:  settingStore,
 		Scheduler: scheduler,
 		Limiter:   middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
@@ -100,6 +108,10 @@ func main() {
 			// 运行时设置
 			auth.GET("/settings", h.GetSettings)
 			auth.PUT("/settings", h.UpdateSettings)
+
+			// 管理员账号
+			auth.GET("/account", h.GetAccount)
+			auth.PUT("/account", h.UpdateAccount)
 		}
 	}
 

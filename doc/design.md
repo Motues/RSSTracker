@@ -14,6 +14,8 @@
 | 方法 | 路由 | 功能 |
 | --- | --- | --- |
 | POST | `/api/login` | 登录（带 IP 失败限流） |
+| GET | `/api/account` | 读取管理员用户名与默认凭据状态 |
+| PUT | `/api/account` | 验证当前密码后修改用户名/密码 |
 | GET | `/api/feeds` | 订阅列表（含分组、未读数、失败状态） |
 | POST | `/api/feeds` | 添加订阅，自动发现真实 feed 地址 |
 | PUT | `/api/feeds/:id` | 修改链接 / 自定义标题 |
@@ -118,6 +120,10 @@
 `name` / `value` 键值对，保存界面里可改的运行时设置（保留天数与范围、抓取并发数、抓取间隔）。
 没有落库的项回退到环境变量默认值；删除订阅时会一并清掉它的墓碑记录。
 
+管理员账号也复用该表：`account_username` 保存用户名，`account_password_hash` 保存密码哈希
+（先 SHA-256 预处理再 bcrypt，避免 bcrypt 的 72 字节限制）。没有保存过时回退到
+`RSS_USER` / `RSS_PASS`，二者也未设置时默认 `admin` / `password`；设置接口不会暴露密码哈希。
+
 ## 前端结构
 
 ```
@@ -138,7 +144,7 @@ frontend/src/
 │   ├── BaseActionMenu.vue     # 操作菜单（订阅管理 / 分组管理，Teleport 定位）
 │   ├── AddFeedModal.vue / EditFeedModal.vue / FolderPromptModal.vue
 │   ├── StatusPanel.vue        # 抓取状态与诊断面板
-│   └── SettingsModal.vue      # 运行时设置（保留策略 / 并发 / 抓取间隔 / 服务器检测）
+│   └── SettingsModal.vue      # 账号安全与运行时设置（凭据 / 保留策略 / 并发 / 抓取间隔 / 服务器检测）
 ├── i18n/                # 自研轻量 i18n（无外部依赖）
 │   ├── index.js               # 响应式 locale、t() 插值/复数/回退、HTML lang 与持久化
 │   └── locales/               # zh-CN.js / en-US.js
@@ -192,8 +198,8 @@ sequenceDiagram
     rect rgb(240, 240, 240)
     Note over U, A: 身份验证
     U->>A: POST /api/login (credentials)
-    A->>A: 限流检查 → 校验密码 → 签发 Token
-    A-->>U: 200 (Token) / 400 / 429
+    A->>A: 限流检查 → 校验密码哈希 → 签发 Token
+    A-->>U: 200 (Token + 默认凭据标记) / 400 / 429
     end
 
     rect rgb(220, 240, 255)

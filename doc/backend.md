@@ -9,6 +9,7 @@
 | SQLite 驱动 | [glebarez/sqlite](https://github.com/glebarez/sqlite)（纯 Go，无需 CGO） |
 | RSS 解析 | [gofeed](https://github.com/mmcdole/gofeed) |
 | 认证 | [golang-jwt/jwt v5](https://github.com/golang-jwt/jwt) |
+| 密码哈希 | [golang.org/x/crypto/bcrypt](https://pkg.go.dev/golang.org/x/crypto/bcrypt) |
 | 定时任务 | [robfig/cron/v3](https://github.com/robfig/cron) |
 
 ## 目录结构说明
@@ -16,10 +17,11 @@
 ```bash
 backend/
 ├── api/
-│   ├── handler/        # 业务逻辑：handlers(登录/通用) articles feeds folders opml settings
+│   ├── handler/        # 业务逻辑：handlers(登录/通用) account articles feeds folders opml settings
 │   └── middleware/     # auth(JWT) cors ratelimit(登录限流)
 ├── internal/
 │   ├── apperr/         # 带本地化 key 的 error 类型（message_key / message_params）
+│   ├── account/        # 管理员账号（默认凭据、bcrypt 哈希、落库与修改）
 │   ├── database/       # 模型定义、连接初始化、结构迁移
 │   ├── service/        # rss(抓取/重试/并发) discover(自动发现) cleanup(历史清理)
 │   ├── settings/       # 运行时设置（保留策略/并发/抓取间隔）+ 服务器信息检测
@@ -66,9 +68,18 @@ backend/
 - `GET /api/settings` 还会返回 CPU 核心数与内存（Linux 读 `/proc/meminfo`，Windows 调 `GlobalMemoryStatusEx`）、
   订阅源/文章数量，并按「CPU 核心数 × 4（夹在 4-32）→ 受可用内存（每并发约 128MB）与订阅源数量约束」给出建议并发数
 
+### 管理员账号（internal/account）
+
+- 默认用户名/密码为 `admin` / `password`；环境变量 `RSS_USER` / `RSS_PASS` 可覆盖初始值，但只在数据库还没有保存账号时生效
+- 在设置面板修改后，`account_username` 与 `account_password_hash` 写入 `settings` 表并优先于环境变量；密码不保存明文
+- 密码先做 SHA-256 再做 bcrypt（随机盐），因此不受 bcrypt 72 字节输入上限影响；启动时从数据库加载并校验
+- 修改凭据必须提供当前密码，可只改用户名或只改密码；新密码要求 8-128 位，用户名 1-64 字符
+- `GET /api/account` 返回当前用户名和 `using_default_credentials`；`PUT /api/account` 修改凭据，当前 Token 不强制失效
+
 ### 认证与限流
 
-- `POST /api/login` 校验 `RSS_USER` / `RSS_PASS`（来自环境变量或 `.env`），成功后签发有效期 1 小时的 JWT（HS256）
+- `POST /api/login` 通过 `internal/account` 校验密码哈希（数据库保存值优先，回退 `RSS_USER` / `RSS_PASS` / 默认 `admin`+`password`），
+  成功后签发有效期 1 小时的 JWT（HS256），并返回 `using_default_credentials` 供前端在默认凭据登录时提醒修改
 - `middleware.AuthMiddleware` 校验 `Authorization: Bearer <token>`
 - `middleware.LoginLimiter` 按 IP 记录连续失败次数，达到上限后锁定一段时间；成功登录会清零记录，
   并对已过期记录做定期清理。仅当反向代理位于本机时才信任 `X-Forwarded-For`

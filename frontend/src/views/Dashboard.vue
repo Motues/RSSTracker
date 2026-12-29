@@ -123,17 +123,19 @@
                  @open-settings="openSettingsPanel" />
 
     <SettingsModal :open="showSettingsPanel" :saving="settingsSaving" :cleaning="cleaning"
+                   :account-saving="accountSaving" :account-updated="accountUpdated"
                    :data="settingsData"
                    @close="showSettingsPanel = false"
                    @save="saveSettings"
-                   @cleanup="cleanup" />
+                   @cleanup="cleanup"
+                   @save-account="saveAccount" />
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, downloadOpml, apiMessage, errMsg } from '../api'
+import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, accountApi, downloadOpml, apiMessage, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
 import { useUiState } from '../composables/useUiState'
 import { useKeyboard } from '../composables/useKeyboard'
@@ -180,6 +182,8 @@ const dismissedSuggestions = ref(new Set())
 const settingsData = ref(null)
 const showSettingsPanel = ref(false)
 const settingsSaving = ref(false)
+const accountSaving = ref(false)
+const accountUpdated = ref(0)
 const cleaning = ref(false)
 
 const selectMode = ref(false)
@@ -653,8 +657,11 @@ const dismissSuggestion = id => {
 // ---------- 设置 ----------
 const loadSettings = async () => {
   try {
-    const res = await settingsApi.get()
-    if (res.data.code === 200) settingsData.value = res.data.data
+    const [settingsRes, accountRes] = await Promise.all([settingsApi.get(), accountApi.get()])
+    if (settingsRes.data.code === 200) {
+      const account = accountRes.data.code === 200 ? accountRes.data.data : null
+      settingsData.value = { ...settingsRes.data.data, account }
+    }
   } catch (e) {
     if (showSettingsPanel.value) toast.error(errMsg(e, t('toast.loadSettingsFailed')))
   }
@@ -678,6 +685,22 @@ const saveSettings = async payload => {
     toast.error(errMsg(e, t('toast.saveSettingsFailed')))
   } finally {
     settingsSaving.value = false
+  }
+}
+
+const saveAccount = async payload => {
+  accountSaving.value = true
+  try {
+    const res = await accountApi.update(payload)
+    toast.success(apiMessage(res.data, 'api.account.updated'))
+    if (settingsData.value) {
+      settingsData.value = { ...settingsData.value, account: res.data.data }
+    }
+    accountUpdated.value += 1
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.saveAccountFailed')))
+  } finally {
+    accountSaving.value = false
   }
 }
 
@@ -897,6 +920,7 @@ const logout = async () => {
   })
   if (!ok) return
   localStorage.removeItem('rss_token')
+  localStorage.removeItem('rss_default_credentials')
   router.push('/login')
 }
 
@@ -948,10 +972,17 @@ useKeyboard({
 })
 
 onMounted(async () => {
+  const remindDefaultCredentials = localStorage.getItem('rss_default_credentials') === '1'
+  localStorage.removeItem('rss_default_credentials')
+  if (remindDefaultCredentials) {
+    // 默认凭据登录后立刻打开设置并加载账号信息，不等待列表数据
+    showSettingsPanel.value = true
+    loadSettings()
+  }
   await Promise.all([loadFeeds(), loadFolders()])
   await loadArticles()
   loadStatus()
-  loadSettings()
+  if (!remindDefaultCredentials) loadSettings()
   document.addEventListener('visibilitychange', onVisibilityChange)
   sidebarTimer = setInterval(() => {
     if (!document.hidden) syncSidebar()

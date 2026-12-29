@@ -23,6 +23,58 @@
         <LocaleSwitcher variant="segmented" />
       </section>
 
+      <!-- 账号与安全 -->
+      <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+        <div class="flex items-start gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+            <i class="ph ph-user-circle text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.account.title') }}</h4>
+            <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.account.description') }}</p>
+          </div>
+        </div>
+
+        <div v-if="data.account?.using_default_credentials" class="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <i class="ph ph-warning mt-0.5 shrink-0 text-base"></i>
+          <div class="min-w-0 text-xs leading-relaxed">
+            <p class="font-semibold">{{ $t('settings.account.defaultWarningTitle') }}</p>
+            <p class="mt-0.5">{{ $t('settings.account.defaultWarning') }}</p>
+          </div>
+        </div>
+
+        <form class="mt-3" @submit.prevent="submitAccount">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label class="field-label mb-1.5" for="account-username">{{ $t('settings.account.username') }}</label>
+              <input id="account-username" v-model.trim="accountForm.username" type="text" autocomplete="username" class="input-field w-full">
+            </div>
+            <div>
+              <label class="field-label mb-1.5" for="account-current-password">{{ $t('settings.account.currentPassword') }}</label>
+              <input id="account-current-password" v-model="accountForm.current_password" type="password" autocomplete="current-password" class="input-field w-full">
+            </div>
+            <div>
+              <label class="field-label mb-1.5" for="account-new-password">{{ $t('settings.account.newPassword') }}</label>
+              <input id="account-new-password" v-model="accountForm.new_password" type="password" autocomplete="new-password" :placeholder="$t('settings.account.newPasswordPlaceholder')" class="input-field w-full">
+            </div>
+            <div>
+              <label class="field-label mb-1.5" for="account-confirm-password">{{ $t('settings.account.confirmPassword') }}</label>
+              <input id="account-confirm-password" v-model="accountForm.confirm_password" type="password" autocomplete="new-password" class="input-field w-full">
+            </div>
+          </div>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p class="text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.account.hint', { min: MIN_PASSWORD_LENGTH }) }}</p>
+            <div class="flex items-center gap-3">
+              <span v-if="accountError" class="text-xs text-red-500">{{ accountError }}</span>
+              <button type="submit" :disabled="accountSaving"
+                      class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white shadow-sm shadow-brand-500/20 transition-colors hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-50">
+                <i :class="['ph', accountSaving ? 'ph-spinner animate-spin' : 'ph-check']"></i>{{ $t('settings.account.save') }}
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
+
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <!-- 历史文章保留 -->
         <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
@@ -173,10 +225,15 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
   cleaning: { type: Boolean, default: false },
+  accountSaving: { type: Boolean, default: false },
+  accountUpdated: { type: Number, default: 0 },
   data: { type: Object, default: null },
 })
 
-const emit = defineEmits(['close', 'save', 'cleanup'])
+const emit = defineEmits(['close', 'save', 'cleanup', 'save-account'])
+
+const MIN_PASSWORD_LENGTH = 8
+const MAX_PASSWORD_LENGTH = 128
 
 const form = reactive({
   retention_days: 30,
@@ -186,6 +243,14 @@ const form = reactive({
 })
 
 const error = ref('')
+
+const accountForm = reactive({
+  username: '',
+  current_password: '',
+  new_password: '',
+  confirm_password: '',
+})
+const accountError = ref('')
 
 const limits = computed(() => props.data?.limits || {
   min_concurrency: 1, max_concurrency: 32, max_retention_days: 3650, min_interval_minutes: 1,
@@ -239,6 +304,14 @@ const fill = source => {
   form.fetch_interval = source.fetch_interval
 }
 
+const fillAccount = account => {
+  accountForm.username = account?.username || ''
+  accountForm.current_password = ''
+  accountForm.new_password = ''
+  accountForm.confirm_password = ''
+  accountError.value = ''
+}
+
 // 每次打开只回填一次表单：正在编辑时后端返回的刷新结果不能覆盖用户输入
 const filled = ref(false)
 watch([() => props.open, () => props.data], ([open, data]) => {
@@ -251,6 +324,20 @@ watch([() => props.open, () => props.data], ([open, data]) => {
     filled.value = true
   }
 }, { immediate: true })
+
+// 账号表单：打开时回填用户名，关闭或保存成功后清空密码框
+watch([() => props.open, () => props.data?.account?.username], ([open, username]) => {
+  if (!open) {
+    accountForm.current_password = ''
+    accountForm.new_password = ''
+    accountForm.confirm_password = ''
+    accountError.value = ''
+    return
+  }
+  if (username !== undefined) accountForm.username = username || ''
+}, { immediate: true })
+
+watch(() => props.accountUpdated, () => fillAccount(props.data?.account))
 
 const restoreDefaults = () => fill(props.data?.defaults)
 
@@ -275,6 +362,46 @@ const save = () => {
     return
   }
   emit('save', next)
+}
+
+const submitAccount = () => {
+  accountError.value = ''
+  const username = accountForm.username.trim()
+  const newPassword = accountForm.new_password
+
+  if (!username) {
+    accountError.value = t('settings.account.usernameRequired')
+    return
+  }
+  if (!accountForm.current_password) {
+    accountError.value = t('settings.account.currentPasswordRequired')
+    return
+  }
+  if (accountForm.confirm_password && accountForm.confirm_password !== newPassword) {
+    accountError.value = t('settings.account.passwordMismatch')
+    return
+  }
+  if (newPassword && newPassword !== accountForm.confirm_password) {
+    accountError.value = t('settings.account.passwordMismatch')
+    return
+  }
+  if (newPassword) {
+    const length = [...newPassword].length
+    if (length < MIN_PASSWORD_LENGTH || length > MAX_PASSWORD_LENGTH) {
+      accountError.value = t('settings.account.passwordLength', { min: MIN_PASSWORD_LENGTH, max: MAX_PASSWORD_LENGTH })
+      return
+    }
+  }
+  if (username === (props.data?.account?.username || '') && !newPassword) {
+    accountError.value = t('settings.account.noChanges')
+    return
+  }
+
+  emit('save-account', {
+    current_password: accountForm.current_password,
+    username,
+    new_password: newPassword,
+  })
 }
 
 const chipClass = active =>

@@ -19,6 +19,7 @@ api.interceptors.response.use(
   err => {
     if (err.response && err.response.status === 401) {
       localStorage.removeItem('rss_token')
+      localStorage.removeItem('rss_default_credentials')
       window.location.hash = '#/login'
     }
     return Promise.reject(err)
@@ -90,6 +91,11 @@ export const maintenanceApi = {
 export const settingsApi = {
   get: () => api.get('/api/settings'),
   update: (payload) => api.put('/api/settings', payload),
+}
+
+export const accountApi = {
+  get: () => api.get('/api/account'),
+  update: (payload) => api.put('/api/account', payload),
 }
 
 // 导出 OPML 需要带 Token，因此用 fetch 拿 Blob 再触发下载

@@ -73,6 +73,11 @@ const handleLogin = async () => {
     const res = await api.post('/api/login', form)
     if (res.data.code === 200) {
       localStorage.setItem('rss_token', res.data.token)
+      if (res.data.using_default_credentials) {
+        localStorage.setItem('rss_default_credentials', '1')
+      } else {
+        localStorage.removeItem('rss_default_credentials')
+      }
       router.push('/')
     } else {
       errorMsg.value = apiMessage(res.data, 'login.failed')

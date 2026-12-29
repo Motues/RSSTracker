@@ -27,8 +27,11 @@
 成功：
 
 ```json
-{ "code": 200, "message": "Login successfully", "token": "<jwt>" }
+{ "code": 200, "message": "Login successfully", "token": "<jwt>", "using_default_credentials": true }
 ```
+
+`using_default_credentials` 为 `true` 表示本次登录使用的仍是默认用户名和密码（`admin` / `password`），
+前端应提醒用户尽快在设置中修改。
 
 失败（`400`，连续失败时会提示剩余次数）：
 
@@ -40,6 +43,57 @@
 
 ```json
 { "code": 429, "message": "登录失败次数过多，请 15 分钟后再试" }
+```
+
+## 管理员账号
+
+未通过环境变量或设置面板修改时，默认用户名和密码为 `admin` / `password`。
+设置面板里修改后的用户名和密码哈希保存在 `settings` 表，下次登录优先于 `RSS_USER` / `RSS_PASS`。
+
+### `GET /api/account`
+
+读取当前管理员用户名与是否仍在使用默认凭据。
+
+```json
+{
+  "code": 200,
+  "data": { "username": "admin", "using_default_credentials": true }
+}
+```
+
+### `PUT /api/account`
+
+修改用户名和/或密码，请求体：
+
+```json
+{
+  "current_password": "password",
+  "username": "root",
+  "new_password": "new-password-1"
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `current_password` | 是 | 当前密码，用于验证身份 |
+| `username` | 否 | 新用户名；省略表示不改用户名；去掉首尾空白后 1-64 个字符 |
+| `new_password` | 否 | 新密码；省略或空字符串表示不改密码；8-128 位 |
+
+- 只改用户名时省略 `new_password`；只改密码时省略 `username`。
+- 若用户名和新密码都没有变化，返回 `400`。
+- 当前密码不正确返回 `400`（不会触发登录限流，也不会让当前 Token 失效）：
+  `{ "code": 400, "message": "当前密码不正确", "message_key": "api.errors.currentPasswordIncorrect" }`
+- 修改成功后当前 Token 在过期前仍有效，下次登录使用新凭据。
+
+成功：
+
+```json
+{
+  "code": 200,
+  "message": "账号已更新",
+  "message_key": "api.account.updated",
+  "data": { "username": "root", "using_default_credentials": false }
+}
 ```
 
 ## 订阅源
