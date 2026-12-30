@@ -4,19 +4,31 @@ services:
   rsstracker:
     image: motues/rsstracker:latest
     restart: unless-stopped
+    init: true
     ports:
       - "14080:14080"
     environment:
-      # Change the default credentials and JWT secret before the first start.
+      # ---- 账号与鉴权（首次启动前务必修改） ----
       RSS_USER: admin
       RSS_PASS: "change-me-please"
       JWT_SECRET: "change-me-too"
-      # Runtime defaults (the Settings dialog can override these):
-      # FETCH_INTERVAL: "8h"
-      # FETCH_CONCURRENCY: "4"
-      # ARTICLE_RETENTION_DAYS: "30"
+
+      # ---- 网络安全 ----
+      # 是否允许抓取/探测私有与回环地址；设为 "false" 时拒绝私有地址及重定向（SSRF 防护）。
+      # 有局域网或本机 RSS 订阅时保持 "true"。
+      ALLOW_PRIVATE_NETWORKS: "true"
+
     volumes:
       - rsstracker-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:14080/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     stop_grace_period: 30s
 
 volumes:
