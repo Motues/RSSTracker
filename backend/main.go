@@ -81,8 +81,19 @@ func main() {
 	// 抓取连接池按并发数初始化
 	service.ConfigureConcurrency(settingStore.Get().FetchConcurrency)
 
+	// 异步抓取任务管理器（手动刷新与定时抓取共用全局锁与进度）
+	jobManager := service.NewJobManager(database.DB, func() service.FetchOptions {
+		current := settingStore.Get()
+		return service.FetchOptions{
+			Concurrency:     current.FetchConcurrency,
+			RetentionDays:   current.RetentionDays,
+			DefaultInterval: current.FetchInterval,
+		}
+	})
+
 	// 定时任务：定期抓取 + 定期清理（抓取间隔可在运行时修改）
 	scheduler := timer.NewScheduler(database.DB, settingStore, cfg.CleanupIntervalMinutes)
+	scheduler.SetJobManager(jobManager)
 	if err := scheduler.Start(); err != nil {
 		utils.Fatalf("Failed to start scheduler: %v", err)
 	}
@@ -95,6 +106,7 @@ func main() {
 		Account:   accountStore,
 		Settings:  settingStore,
 		Scheduler: scheduler,
+		Jobs:      jobManager,
 		Limiter:   middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
 		Version:   version,
 		Commit:    commit,
@@ -117,49 +129,88 @@ func main() {
 		api.POST("/login", h.Limiter.Middleware(), h.Login)
 
 		auth := api.Group("/")
-		auth.Use(middleware.AuthMiddleware(cfg.JWTSecret, accountStore.TokenVersion))
+		auth.Use(middleware.AuthMiddlewareWithAPITokens(cfg.JWTSecret, accountStore.TokenVersion, database.DB))
 		{
+			jwtOnly := middleware.RequireJWT()
+			refreshOrJWT := middleware.RequireRefreshOrJWT()
+
 			// 订阅源
 			auth.GET("/feeds", h.GetFeeds)
 			auth.GET("/overview", h.Overview)
-			auth.POST("/feeds", h.AddFeed)
-			auth.PUT("/feeds/:id", h.UpdateFeed)
-			auth.DELETE("/feeds/:id", h.DeleteFeed)
-			auth.POST("/feeds/batch", h.BatchFeeds)
-			auth.POST("/feeds/reorder", h.ReorderFeeds)
+			auth.POST("/feeds", jwtOnly, h.AddFeed)
+			auth.PUT("/feeds/:id", jwtOnly, h.UpdateFeed)
+			auth.DELETE("/feeds/:id", jwtOnly, h.DeleteFeed)
+			auth.POST("/feeds/batch", refreshOrJWT, h.BatchFeeds)
+			auth.POST("/feeds/reorder", jwtOnly, h.ReorderFeeds)
 			auth.GET("/feeds/status", h.GetFeedStatus)
 			auth.GET("/feeds/export", h.ExportFeeds)
-			auth.POST("/feeds/import", h.ImportFeeds)
+			auth.POST("/feeds/import/preview", h.PreviewImportFeeds)
+			auth.POST("/feeds/import", jwtOnly, h.ImportFeeds)
 			auth.GET("/feeds/:id/suggest", h.GetFeedSuggest)
-			auth.POST("/feeds/:id/apply-suggest", h.ApplyFeedSuggest)
+			auth.POST("/feeds/:id/apply-suggest", jwtOnly, h.ApplyFeedSuggest)
+			auth.GET("/feeds/:id/diagnostics", h.GetFeedDiagnostics)
+			auth.POST("/feeds/:id/test", h.TestFeed)
+			auth.POST("/feeds/:id/reprobe", jwtOnly, h.ReprobeFeed)
+			auth.POST("/feeds/:id/reset-failures", jwtOnly, h.ResetFeedFailures)
 
 			// 分组
 			auth.GET("/folders", h.GetFolders)
-			auth.POST("/folders", h.CreateFolder)
-			auth.PUT("/folders/:id", h.UpdateFolder)
-			auth.DELETE("/folders/:id", h.DeleteFolder)
-			auth.POST("/folders/reorder", h.ReorderFolders)
+			auth.POST("/folders", jwtOnly, h.CreateFolder)
+			auth.PUT("/folders/:id", jwtOnly, h.UpdateFolder)
+			auth.DELETE("/folders/:id", jwtOnly, h.DeleteFolder)
+			auth.POST("/folders/reorder", jwtOnly, h.ReorderFolders)
 
 			// 文章
 			auth.GET("/articles", h.GetArticles)
-			auth.POST("/articles/mark-all-read", h.MarkAllRead)
-			auth.PATCH("/articles/:id/read", h.MarkRead)
-			auth.PATCH("/articles/:id/unread", h.MarkUnread)
-			auth.PATCH("/articles/:id/star", h.StarArticle)
-			auth.PATCH("/articles/:id/unstar", h.UnstarArticle)
+			auth.POST("/articles/mark-all-read", jwtOnly, h.MarkAllRead)
+			auth.POST("/articles/batch", jwtOnly, h.BatchArticles)
+			auth.POST("/articles/mark-above-read", jwtOnly, h.MarkAboveRead)
+			auth.POST("/articles/undo", jwtOnly, h.UndoArticles)
+			auth.PATCH("/articles/:id/read", jwtOnly, h.MarkRead)
+			auth.PATCH("/articles/:id/unread", jwtOnly, h.MarkUnread)
+			auth.PATCH("/articles/:id/star", jwtOnly, h.StarArticle)
+			auth.PATCH("/articles/:id/unstar", jwtOnly, h.UnstarArticle)
 
 			// 抓取与维护
-			auth.GET("/fetch", h.ManualFetch)
-			auth.POST("/maintenance/cleanup", h.ManualCleanup)
+			auth.GET("/fetch", refreshOrJWT, h.ManualFetch)
+			auth.POST("/fetch", refreshOrJWT, h.StartFetchJob)
+			auth.GET("/fetch/current", h.GetCurrentFetchJob)
+			auth.GET("/fetch/jobs", h.ListFetchJobs)
+			auth.GET("/fetch/jobs/:id", h.GetFetchJob)
+			auth.GET("/fetch/jobs/:id/events", h.StreamFetchJobEvents)
+			auth.POST("/fetch/jobs/:id/retry", refreshOrJWT, h.RetryFetchJob)
+			auth.POST("/maintenance/cleanup", jwtOnly, h.ManualCleanup)
 
 			// 运行时设置
 			auth.GET("/settings", h.GetSettings)
-			auth.PUT("/settings", h.UpdateSettings)
+			auth.PUT("/settings", jwtOnly, h.UpdateSettings)
 
 			// 管理员账号
-			auth.GET("/account", h.GetAccount)
-			auth.PUT("/account", h.UpdateAccount)
-			auth.POST("/account/logout-all", h.LogoutAll)
+			auth.GET("/account", jwtOnly, h.GetAccount)
+			auth.PUT("/account", jwtOnly, h.UpdateAccount)
+			auth.POST("/account/logout-all", jwtOnly, h.LogoutAll)
+
+			// 规则引擎
+			auth.GET("/rules", h.GetRules)
+			auth.POST("/rules", jwtOnly, h.CreateRule)
+			auth.PUT("/rules/:id", jwtOnly, h.UpdateRule)
+			auth.DELETE("/rules/:id", jwtOnly, h.DeleteRule)
+			auth.POST("/rules/:id/apply", jwtOnly, h.ApplyRule)
+
+			// 保存筛选
+			auth.GET("/saved-filters", h.GetSavedFilters)
+			auth.POST("/saved-filters", jwtOnly, h.CreateSavedFilter)
+			auth.PUT("/saved-filters/:id", jwtOnly, h.UpdateSavedFilter)
+			auth.DELETE("/saved-filters/:id", jwtOnly, h.DeleteSavedFilter)
+
+			// 数据备份与恢复
+			auth.GET("/backup/export", jwtOnly, h.ExportBackup)
+			auth.POST("/backup/import", jwtOnly, h.ImportBackup)
+
+			// 自动化 API 令牌
+			auth.GET("/tokens", jwtOnly, h.GetAPITokens)
+			auth.POST("/tokens", jwtOnly, h.CreateAPIToken)
+			auth.DELETE("/tokens/:id", jwtOnly, h.DeleteAPIToken)
 		}
 	}
 

@@ -195,6 +195,12 @@ func (h *Handler) DeleteFolder(c *gin.Context) {
 			if err := tx.Where("feed_id IN ?", feedIDs).Delete(&database.ArticleTombstone{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Where("feed_id IN ?", feedIDs).Delete(&database.FeedFetchHistory{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("feed_id IN ?", feedIDs).Delete(&database.Rule{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("id IN ?", feedIDs).Delete(&database.Feed{}).Error; err != nil {
 				return err
 			}

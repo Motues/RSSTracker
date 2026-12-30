@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
@@ -120,7 +121,12 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 		URL         *string `json:"url"`
 		CustomTitle *string `json:"custom_title"`
 		// FolderID 用 RawMessage 区分「未传」(nil) 与显式 null（移到未分组）
-		FolderID json.RawMessage `json:"folder_id"`
+		FolderID                 json.RawMessage `json:"folder_id"`
+		FetchPaused              *bool           `json:"fetch_paused"`
+		FetchInterval            *string         `json:"fetch_interval"`
+		FetchPriority            *int            `json:"fetch_priority"`
+		RetentionDays            json.RawMessage `json:"retention_days"`
+		AutoDisableAfterFailures *int            `json:"auto_disable_after_failures"`
 	}
 	if err := c.ShouldBindJSON(&json); err != nil {
 		fail(c, http.StatusBadRequest, "请求格式不正确", "api.errors.invalidRequest", nil)
@@ -159,6 +165,58 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 			}
 			updates["sort_order"] = h.nextSortOrder(folderID)
 		}
+	}
+
+	if json.FetchPaused != nil {
+		updates["fetch_paused"] = *json.FetchPaused
+		updates["auto_disabled"] = false
+		if !*json.FetchPaused && feed.AutoDisabled {
+			updates["next_fetch_at"] = time.Time{}
+		}
+	}
+
+	if json.FetchInterval != nil {
+		value := strings.TrimSpace(*json.FetchInterval)
+		if value == "" {
+			updates["fetch_interval"] = ""
+		} else {
+			normalized, err := settings.NormalizeInterval(value)
+			if err != nil {
+				failErr(c, http.StatusBadRequest, err.Error(), "api.errors.invalidInterval", err)
+				return
+			}
+			updates["fetch_interval"] = normalized
+		}
+	}
+
+	if json.FetchPriority != nil {
+		if *json.FetchPriority < -1 || *json.FetchPriority > 1 {
+			fail(c, http.StatusBadRequest, "抓取优先级不合法", "api.errors.invalidFetchPriority", nil)
+			return
+		}
+		updates["fetch_priority"] = *json.FetchPriority
+	}
+
+	if json.RetentionDays != nil {
+		raw := strings.TrimSpace(string(json.RetentionDays))
+		if raw == "" || raw == "null" {
+			updates["retention_days"] = nil
+		} else {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 || parsed > settings.MaxRetentionDays {
+				fail(c, http.StatusBadRequest, "保留天数不合法", "api.errors.retentionDaysOutOfRange", map[string]any{"max": settings.MaxRetentionDays})
+				return
+			}
+			updates["retention_days"] = parsed
+		}
+	}
+
+	if json.AutoDisableAfterFailures != nil {
+		if *json.AutoDisableAfterFailures < 0 || *json.AutoDisableAfterFailures > 100 {
+			fail(c, http.StatusBadRequest, "自动暂停失败次数不合法", "api.errors.autoDisableOutOfRange", map[string]any{"max": 100})
+			return
+		}
+		updates["auto_disable_after_failures"] = *json.AutoDisableAfterFailures
 	}
 
 	urlChanged := false
@@ -293,6 +351,12 @@ func (h *Handler) deleteFeeds(ids []uint) error {
 		if err := tx.Where("feed_id IN ?", ids).Delete(&database.ArticleTombstone{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("feed_id IN ?", ids).Delete(&database.FeedFetchHistory{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("feed_id IN ?", ids).Delete(&database.Rule{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("id IN ?", ids).Delete(&database.Feed{}).Error
 	})
 }
@@ -391,6 +455,10 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "请先选择订阅", "api.errors.feedsNotSelected", nil)
 		return
 	}
+	if middleware.IsAPIToken(c) && json.Action != "refresh" {
+		fail(c, http.StatusForbidden, "该接口需要登录会话或更高权限", "api.errors.apiTokenForbidden", nil)
+		return
+	}
 
 	// 只保留真实存在的订阅
 	var ids []uint
@@ -438,6 +506,8 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 		defer cancel()
 		opts := h.fetchOptions()
 		opts.IgnoreBackoff = true
+		opts.IncludePaused = true
+		opts.RespectSchedule = false
 		summary := service.FetchAll(ctx, h.DB, feeds, opts)
 		if summary.AlreadyRunning {
 			fail(c, http.StatusConflict, "已有刷新任务在进行中，请稍后再试", "api.fetch.alreadyRunning", nil)
@@ -548,6 +618,15 @@ type feedStatus struct {
 	UnreadCount      int        `json:"unread_count"`
 	ArticleCount     int        `json:"article_count"`
 	StarredCount     int        `json:"starred_count"`
+	FetchPaused      bool       `json:"fetch_paused"`
+	AutoDisabled     bool       `json:"auto_disabled"`
+	FetchInterval    string     `json:"fetch_interval"`
+	FetchPriority    int        `json:"fetch_priority"`
+	RetentionDays    *int       `json:"retention_days"`
+	AutoDisableAfter int        `json:"auto_disable_after_failures"`
+	LastHTTPStatus   int        `json:"last_http_status"`
+	LastFinalURL     string     `json:"last_final_url"`
+	LastRedirects    []string   `json:"last_redirect_chain"`
 }
 
 // GetFeedStatus 抓取状态 / 诊断面板数据
@@ -564,7 +643,7 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 		UnreadCount  int
 		StarredCount int
 	}
-	h.DB.Model(&database.Article{}).
+	h.DB.Model(&database.Article{}).Where("is_ignored = ?", false).
 		Select(`feed_id,
 			COUNT(*) as article_count,
 			SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) as unread_count,
@@ -576,23 +655,30 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 		statMap[s.FeedID] = i
 	}
 	folderNames := h.folderNameMap()
+	latestHistory, _ := service.LatestFetchHistoryMap(h.DB)
 
 	statuses := make([]feedStatus, 0, len(feeds))
 	fetching := service.FetchingFeedIDs()
 	var totalUnread, totalArticles, totalStarred, failedFeeds int
 	for _, f := range feeds {
 		item := feedStatus{
-			ID:             f.ID,
-			DisplayTitle:   f.ResolveDisplayTitle(),
-			URL:            f.URL,
-			FinalURL:       f.FinalURL,
-			FolderID:       f.FolderID,
-			LastDurationMs: f.LastDurationMs,
-			FailCount:      f.FailCount,
-			IsFailed:       f.IsFailed,
-			LastError:      f.LastError,
-			SuggestedURL:   f.SuggestedURL,
-			Fetching:       fetching[f.ID],
+			ID:               f.ID,
+			DisplayTitle:     f.ResolveDisplayTitle(),
+			URL:              f.URL,
+			FinalURL:         f.FinalURL,
+			FolderID:         f.FolderID,
+			LastDurationMs:   f.LastDurationMs,
+			FailCount:        f.FailCount,
+			IsFailed:         f.IsFailed,
+			LastError:        f.LastError,
+			SuggestedURL:     f.SuggestedURL,
+			Fetching:         fetching[f.ID],
+			FetchPaused:      f.FetchPaused,
+			AutoDisabled:     f.AutoDisabled,
+			FetchInterval:    f.FetchInterval,
+			FetchPriority:    f.FetchPriority,
+			RetentionDays:    f.RetentionDays,
+			AutoDisableAfter: f.AutoDisableAfterFailures,
 		}
 		if f.FolderID != nil {
 			item.FolderName = folderNames[*f.FolderID]
@@ -613,6 +699,13 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 			item.ArticleCount = stats[idx].ArticleCount
 			item.UnreadCount = stats[idx].UnreadCount
 			item.StarredCount = stats[idx].StarredCount
+		}
+		if latest, ok := latestHistory[f.ID]; ok {
+			item.LastHTTPStatus = latest.StatusCode
+			item.LastFinalURL = latest.FinalURL
+			item.LastRedirects = service.DecodeRedirectChain(latest.RedirectChain)
+		} else {
+			item.LastRedirects = []string{}
 		}
 
 		totalUnread += item.UnreadCount
@@ -666,6 +759,7 @@ func (h *Handler) ManualFetch(c *gin.Context) {
 
 	opts := h.fetchOptions()
 	opts.IgnoreBackoff = true
+	opts.IncludePaused = false
 	summary := service.FetchAll(ctx, h.DB, feeds, opts)
 	if summary.AlreadyRunning {
 		fail(c, http.StatusConflict, "已有刷新任务在进行中，请稍后再试", "api.fetch.alreadyRunning", nil)
@@ -694,6 +788,7 @@ func (h *Handler) ManualFetch(c *gin.Context) {
 func (h *Handler) ManualCleanup(c *gin.Context) {
 	current := h.currentSettings()
 	days := current.RetentionDays
+	daysProvided := false
 	if raw, ok := c.GetQuery("days"); ok {
 		parsed, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || parsed < 0 || parsed > settings.MaxRetentionDays {
@@ -701,6 +796,7 @@ func (h *Handler) ManualCleanup(c *gin.Context) {
 			return
 		}
 		days = parsed
+		daysProvided = true
 	}
 	scope := current.RetentionScope
 	if raw, ok := c.GetQuery("scope"); ok {
@@ -721,7 +817,13 @@ func (h *Handler) ManualCleanup(c *gin.Context) {
 		vacuum = parsed
 	}
 
-	deleted, err := service.CleanupOldArticles(h.DB, days, scope)
+	var deleted int64
+	var err error
+	if daysProvided {
+		deleted, err = service.CleanupOldArticles(h.DB, days, scope)
+	} else {
+		deleted, err = service.CleanupWithPolicies(h.DB, current.RetentionDays, scope)
+	}
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "清理失败: "+err.Error(), "api.errors.cleanupFailed", map[string]any{"detail": err.Error()})
 		return

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/internal/service"
 	"strconv"
 	"strings"
 	"time"
@@ -28,15 +29,21 @@ const articleSummaryMaxRunes = 300
 
 // articleScope 把 /api/articles 的过滤条件封装成可复用的 scopes，
 // 这样列表查询与“全部标记已读”可以共享同一套筛选逻辑。
-func (h *Handler) articleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
+func (h *Handler) articleScope(c *gin.Context) (func(*gorm.DB) *gorm.DB, error) {
 	feedID := strings.TrimSpace(c.Query("feed_id"))
 	folderID := strings.TrimSpace(c.Query("folder_id"))
 	readStatus := strings.ToLower(strings.TrimSpace(c.DefaultQuery("read_status", "unread")))
 	keyword := strings.TrimSpace(c.Query("q"))
 	timeRange := strings.ToLower(strings.TrimSpace(c.DefaultQuery("range", "all")))
 	starred, hasStarred := wantsStarred(c)
+	search, err := parseArticleSearch(keyword)
+	if err != nil {
+		return nil, err
+	}
 
 	return func(db *gorm.DB) *gorm.DB {
+		// 规则忽略隐藏的文章默认不出现在列表/搜索/批量操作中
+		db = db.Where("articles.is_ignored = ?", false)
 		if feedID != "" {
 			db = db.Where("feed_id = ?", feedID)
 		}
@@ -56,16 +63,13 @@ func (h *Handler) articleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 		if hasStarred {
 			db = db.Where("is_starred = ?", starred)
 		}
-		if keyword != "" {
-			like := "%" + escapeLike(keyword) + "%"
-			db = db.Where(`(title LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\')`, like, like)
-		}
+		db = search.apply(db)
 		if since, ok := rangeStart(timeRange); ok {
 			// pub_date 已统一按 UTC 文本存储，直接比较即可（不再混用 julianday）。
 			db = db.Where("pub_date >= ?", since.UTC())
 		}
 		return db
-	}
+	}, nil
 }
 
 // rangeStart 把时间范围参数换算成起始时间
@@ -165,7 +169,11 @@ func (h *Handler) GetArticles(c *gin.Context) {
 		hasCursor = false
 	}
 
-	scope := h.articleScope(c)
+	scope, scopeErr := h.articleScope(c)
+	if scopeErr != nil {
+		failErr(c, http.StatusBadRequest, scopeErr.Error(), "api.errors.invalidSearchQuery", scopeErr)
+		return
+	}
 
 	var total int64
 	if err := h.DB.Model(&database.Article{}).Scopes(scope).Count(&total).Error; err != nil {
@@ -431,9 +439,14 @@ func (h *Handler) UnstarArticle(c *gin.Context) { h.setStarred(c, false) }
 
 // MarkAllRead 把当前筛选范围内的未读文章标记为已读，并同步各订阅源的未读数
 func (h *Handler) MarkAllRead(c *gin.Context) {
-	scope := h.articleScope(c)
+	scope, scopeErr := h.articleScope(c)
+	if scopeErr != nil {
+		failErr(c, http.StatusBadRequest, scopeErr.Error(), "api.errors.invalidSearchQuery", scopeErr)
+		return
+	}
 
 	var affected int64
+	var affectedIDs []uint
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var rows []struct {
 			FeedID uint
@@ -447,6 +460,10 @@ func (h *Handler) MarkAllRead(c *gin.Context) {
 		}
 		if len(rows) == 0 {
 			return nil
+		}
+		if err := tx.Model(&database.Article{}).Scopes(scope).
+			Where("is_read = ?", false).Pluck("id", &affectedIDs).Error; err != nil {
+			return err
 		}
 
 		if err := tx.Model(&database.Article{}).Scopes(scope).
@@ -472,9 +489,14 @@ func (h *Handler) MarkAllRead(c *gin.Context) {
 		return
 	}
 
+	token := service.CreateArticleUndo("is_read", false, affectedIDs)
 	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": "已标记为已读",
-		"data":    gin.H{"affected": affected},
+		"data": gin.H{
+			"affected":        affected,
+			"undo_token":      token,
+			"undo_expires_in": service.UndoTTLSeconds(),
+		},
 	}, "api.article.markedRead", map[string]any{"count": affected}))
 }

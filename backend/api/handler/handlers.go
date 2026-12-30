@@ -32,6 +32,8 @@ type Handler struct {
 	Settings *settings.Store
 	// Scheduler 修改抓取间隔后立即重排定时任务，可为 nil
 	Scheduler IntervalScheduler
+	// Jobs 异步抓取任务管理器
+	Jobs *service.JobManager
 	// Version / Commit 构建时注入的版本信息，用于设置与健康检查展示
 	Version string
 	Commit  string
