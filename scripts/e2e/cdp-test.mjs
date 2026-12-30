@@ -305,11 +305,11 @@ async function main() {
   await sleep(900)
 
   // ---------- 收藏 ----------
-  const starredBefore = await cdp.evaluate(`document.querySelector('a[data-article-index] button[title^="收藏"]') ? true : false`)
+  const starredBefore = await cdp.evaluate(`document.querySelector('[data-article-index] button[title^="收藏"]') ? true : false`)
   check('卡片上有收藏按钮', starredBefore)
-  await cdp.evaluate(`document.querySelector('a[data-article-index] button[title^="收藏"]').click(), true`)
+  await cdp.evaluate(`document.querySelector('[data-article-index] button[title^="收藏"]').click(), true`)
   await sleep(900)
-  check('收藏后按钮变为已收藏', await cdp.evaluate(`!!document.querySelector('a[data-article-index] button[title^="取消收藏"]')`))
+  check('收藏后按钮变为已收藏', await cdp.evaluate(`!!document.querySelector('[data-article-index] button[title^="取消收藏"]')`))
   await cdp.evaluate(clickByText('收藏'))
   await sleep(900)
   check('收藏筛选只显示 1 篇', (await cdp.evaluate(cardTitles)).length === 1, 'count=' + (await cdp.evaluate(cardTitles)).length)
