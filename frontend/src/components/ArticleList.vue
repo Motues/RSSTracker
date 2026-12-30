@@ -20,14 +20,17 @@
           </h3>
           <span class="text-xs text-gray-400 shrink-0">{{ $t('article.list.groupCount', { count: group.items.length }) }}</span>
         </div>
-        <div :class="['mt-2', listGap]">
+        <div :class="['mt-2 article-list-grid', listGap]">
           <ArticleCard v-for="item in group.items" :key="item.article.id"
                        :article="item.article" :view-mode="viewMode" :show-feed="false"
                        :selected="selectedId === item.article.id"
+                       :selectable="selectMode" :checked="selectedArticleIds.includes(item.article.id)"
                        :index="item.index"
                        @opened="emit('opened', $event)"
                        @star="emit('star', $event)"
-                       @toggle-read="emit('toggle-read', $event)" />
+                       @toggle-read="emit('toggle-read', $event)"
+                       @toggle-select="emit('toggle-select', $event)"
+                       @mark-above-read="emit('mark-above-read', $event)" />
         </div>
       </section>
       <div v-if="hasMore" class="flex justify-center mt-6 pb-6">
@@ -41,14 +44,17 @@
     </div>
 
     <!-- 普通列表 -->
-    <div v-else :class="listGap">
+    <div v-else :class="['article-list-grid', listGap]">
       <ArticleCard v-for="(article, index) in articles" :key="article.id"
                    :article="article" :view-mode="viewMode"
                    :selected="selectedId === article.id"
+                   :selectable="selectMode" :checked="selectedArticleIds.includes(article.id)"
                    :index="index"
                    @opened="emit('opened', $event)"
                    @star="emit('star', $event)"
-                   @toggle-read="emit('toggle-read', $event)" />
+                   @toggle-read="emit('toggle-read', $event)"
+                   @toggle-select="emit('toggle-select', $event)"
+                   @mark-above-read="emit('mark-above-read', $event)" />
     </div>
 
     <!-- 分页：游标分页下页码只是"翻了几次"的计数，用 hasMore 判断有没有下一页 -->
@@ -89,9 +95,11 @@ const props = defineProps({
   hasMore: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
   selectedId: { type: Number, default: null },
+  selectMode: { type: Boolean, default: false },
+  selectedArticleIds: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['opened', 'star', 'toggle-read', 'change-page', 'load-more'])
+const emit = defineEmits(['opened', 'star', 'toggle-read', 'toggle-select', 'mark-above-read', 'change-page', 'load-more'])
 
 const listGap = computed(() => (props.viewMode === 'card' ? 'grid grid-cols-1 gap-3 md:gap-4 max-w-4xl mx-auto' : 'grid grid-cols-1 gap-2 max-w-4xl mx-auto'))
 

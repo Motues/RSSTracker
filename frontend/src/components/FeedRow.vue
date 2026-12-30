@@ -1,6 +1,6 @@
 <template>
   <div :draggable="!selecting && !dragDisabled"
-       :class="rowClass"
+       :class="['feed-row', rowClass]"
        :data-feed-id="feed.id"
        @click="onClick"
        @dragstart="emit('dragstart', feed.id)"
@@ -16,6 +16,8 @@
 
     <i v-if="feed.is_failed" class="ph ph-warning-circle shrink-0 text-sm text-red-500"
        :title="feed.last_error ? $t('feedRow.fetchFailed', { error: feed.last_error }) : $t('feedRow.fetchFailedGeneric')"></i>
+    <i v-else-if="feed.fetch_paused" class="ph ph-pause-circle shrink-0 text-sm text-gray-400 dark:text-neutral-500"
+       :title="feed.auto_disabled ? $t('feedRow.autoDisabledTooltip') : $t('feedRow.pausedTooltip')"></i>
 
     <span class="min-w-0 flex-1 truncate" :title="feed.url">{{ displayName }}</span>
 

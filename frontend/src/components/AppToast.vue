@@ -4,6 +4,10 @@
          :class="['toast-in pointer-events-auto flex items-start gap-2 max-w-sm min-w-[200px] px-3 py-2 rounded-lg shadow-lg text-sm', toastClass(t.type)]">
       <i :class="['mt-0.5 shrink-0', iconClass(t.type)]"></i>
       <span class="flex-1 break-words">{{ t.message }}</span>
+      <button v-if="t.action" type="button" class="shrink-0 rounded-md bg-white/20 px-2 py-0.5 text-xs font-medium transition-colors hover:bg-white/30"
+              @click="runAction(t)">
+        {{ t.action.label }}
+      </button>
       <button class="opacity-70 hover:opacity-100 shrink-0" :title="$t('common.close')" :aria-label="$t('common.close')" @click="dismiss(t.id)">
         <i class="ph ph-x"></i>
       </button>
@@ -41,6 +45,14 @@ const cancelButton = ref(null)
 const confirmButton = ref(null)
 let previousFocus = null
 let confirmActive = false
+
+const runAction = t => {
+  const action = t.action
+  dismiss(t.id)
+  if (action && typeof action.onClick === 'function') {
+    Promise.resolve(action.onClick()).catch(() => {})
+  }
+}
 
 const onConfirmKeydown = event => {
   if (!state.confirm) return

@@ -16,6 +16,13 @@
                    article.is_read ? 'text-gray-400 hover:text-brand-500' : 'text-brand-500']">
     <i :class="article.is_read ? 'ph ph-envelope' : 'ph ph-envelope-open'"></i>
   </button>
+  <button type="button"
+          @click.prevent.stop="emit('mark-above-read', article)"
+          :title="$t('article.markAboveReadTooltip')"
+          :aria-label="$t('article.markAboveReadTooltip')"
+          class="p-1 rounded transition hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-400 hover:text-brand-500">
+    <i class="ph ph-caret-double-up"></i>
+  </button>
 </template>
 
 <script setup>
@@ -23,5 +30,5 @@ defineProps({
   article: { type: Object, required: true },
 })
 
-const emit = defineEmits(['star', 'toggle-read'])
+const emit = defineEmits(['star', 'toggle-read', 'mark-above-read'])
 </script>

@@ -4,6 +4,8 @@
     <div v-if="sidebarOpen" class="fixed inset-0 bg-black/50 z-20 md:hidden" @click="sidebarOpen = false"></div>
 
     <Sidebar :feeds="feeds" :folders="folders"
+             :saved-filters="savedFilters"
+             :active-saved-filter-id="activeSavedFilterId"
              :selected-feed-id="prefs.selectedFeedId"
              :selected-folder-id="prefs.selectedFolderId"
              :starred-only="prefs.starredOnly"
@@ -18,7 +20,7 @@
              @select-folder="selectFolder"
              @open-status="openStatusPanel"
              @add-feed="showAddModal = true"
-             @import-opml="importOpml"
+             @import-opml="previewOpml"
              @export-opml="exportOpml"
              @edit-feed="openEditFeed"
              @delete-feed="deleteFeed"
@@ -30,7 +32,12 @@
              @toggle-select="toggleSelected"
              @select-all-feeds="selectAllFeeds"
              @batch="runBatch"
-             @reorder="saveOrder" />
+             @reorder="saveOrder"
+             @open-rules="openRules"
+             @open-help="showShortcuts = true"
+             @save-filter="openSaveFilter"
+             @select-saved-filter="applySavedFilter"
+             @delete-saved-filter="deleteSavedFilter" />
 
     <main class="flex-1 flex flex-col h-full w-full min-w-0">
       <AppHeader ref="headerRef"
@@ -43,6 +50,8 @@
                  :view-mode="prefs.viewMode"
                  :grouped="prefs.grouped"
                  :refreshing="refreshing"
+                 :refresh-progress="fetchProgressText"
+                 :article-select-mode="articleSelectMode"
                  :result-info="resultInfo"
                  @update:keyword="onKeywordInput"
                  @set-filter="setFilter"
@@ -56,6 +65,8 @@
                  @mark-all-read="markAllRead"
                  @open-status="openStatusPanel"
                  @open-settings="openSettingsPanel"
+                 @open-help="showShortcuts = true"
+                 @toggle-article-select="toggleArticleSelectMode"
                  @logout="logout" />
 
       <div ref="containerRef" class="flex-1 overflow-y-auto p-3 md:p-6" @scroll="onScroll">
@@ -81,6 +92,13 @@
           </div>
         </div>
 
+        <ArticleBatchBar v-if="articleSelectMode"
+                         :selected-count="selectedArticleIds.length"
+                         :all-selected="articles.length > 0 && articles.every(item => selectedArticleIds.includes(item.id))"
+                         @select-all="selectAllArticles"
+                         @clear="toggleArticleSelectMode"
+                         @action="runArticleBatch" />
+
         <ArticleList :articles="articles"
                      :loading="articlesLoading"
                      :view-mode="prefs.viewMode"
@@ -93,9 +111,13 @@
                      :has-more="hasMore"
                      :total="total"
                      :selected-id="selectedArticle ? selectedArticle.id : null"
+                     :select-mode="articleSelectMode"
+                     :selected-article-ids="selectedArticleIds"
                      @opened="onArticleOpened"
                      @star="toggleStar"
                      @toggle-read="toggleRead"
+                     @toggle-select="toggleArticleSelected"
+                     @mark-above-read="markAboveRead"
                      @change-page="changePage"
                      @load-more="loadMoreGrouped" />
       </div>
@@ -113,6 +135,13 @@
                        @close="showFolderModal = false" @submit="saveFolder" />
 
     <StatusPanel :open="showStatusPanel" :loading="statusLoading" :refreshing="refreshing" :cleaning="cleaning" :data="statusData"
+                 :job="fetchJob"
+                 :diagnostics="diagnostics"
+                 :diagnostics-loading="diagnosticsLoading"
+                 :test-results="testResults"
+                 :testing-id="testingId"
+                 :reprobing-id="reprobingId"
+                 :resetting-id="resettingId"
                  @close="showStatusPanel = false"
                  @refresh-all="refreshAll"
                  @refresh-feed="refreshFeed"
@@ -120,27 +149,72 @@
                  @edit="openEditFeed"
                  @delete="deleteFeed"
                  @cleanup="cleanup"
-                 @open-settings="openSettingsPanel" />
+                 @open-settings="openSettingsPanel"
+                 @load-diagnostics="loadFeedDiagnostics"
+                 @test-feed="testFeed"
+                 @reprobe-feed="reprobeFeed"
+                 @reset-failures="resetFeedFailures"
+                 @retry-job="retryFetchJob" />
 
     <SettingsModal :open="showSettingsPanel" :saving="settingsSaving" :cleaning="cleaning"
                    :account-saving="accountSaving" :account-updated="accountUpdated"
                    :logging-out-all="loggingOutAll"
                    :data="settingsData"
+                   :backup-exporting="backupExporting"
+                   :backup-importing="backupImporting"
+                   :tokens="apiTokens"
+                   :token-creating="tokenCreating"
+                   :tokens-deleting="tokensDeleting"
+                   :created-token="createdToken"
                    @close="showSettingsPanel = false"
                    @save="saveSettings"
                    @cleanup="cleanup"
                    @save-account="saveAccount"
-                   @logout-all="logoutAll" />
+                   @logout-all="logoutAll"
+                   @export-backup="exportBackup"
+                   @import-backup="importBackup"
+                   @create-token="createToken"
+                   @delete-token="deleteToken"
+                   @clear-created-token="createdToken = null" />
+
+    <OpmlImportModal :open="showOpmlModal"
+                     :loading="opmlPreviewLoading"
+                     :data="opmlPreviewData"
+                     :importing="opmlImporting"
+                     @close="closeOpmlModal"
+                     @confirm="confirmOpmlImport" />
+
+    <RulesModal :open="showRulesModal"
+                :rules="rules"
+                :feeds="feeds"
+                :saving="ruleSaving"
+                :applying-id="ruleApplyingId"
+                @close="showRulesModal = false"
+                @create="createRule"
+                @update="updateRule"
+                @delete="deleteRule"
+                @apply="applyRule"
+                @toggle="toggleRule" />
+
+    <FolderPromptModal :open="showSavedFilterModal"
+                       :title="$t('savedFilters.saveTitle')"
+                       :placeholder="$t('savedFilters.namePlaceholder')"
+                       :loading="savedFilterSaving"
+                       @close="showSavedFilterModal = false"
+                       @submit="saveCurrentFilter" />
+
+    <ShortcutsModal :open="showShortcuts" @close="showShortcuts = false" />
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { feedsApi, foldersApi, overviewApi, articlesApi, maintenanceApi, settingsApi, accountApi, downloadOpml, apiMessage, errMsg } from '../api'
+import { feedsApi, foldersApi, overviewApi, articlesApi, maintenanceApi, settingsApi, accountApi, rulesApi, savedFiltersApi, tokensApi, backupApi, downloadOpml, apiMessage, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
 import { useUiState } from '../composables/useUiState'
 import { useKeyboard } from '../composables/useKeyboard'
+import { useFetchJob } from '../composables/useFetchJob'
 import { openExternal } from '../utils/format'
 import { createRequestGate, isCanceledError } from '../utils/requestGate'
 import { runOptimistic } from '../utils/optimistic'
@@ -154,6 +228,10 @@ import EditFeedModal from '../components/EditFeedModal.vue'
 import FolderPromptModal from '../components/FolderPromptModal.vue'
 import StatusPanel from '../components/StatusPanel.vue'
 import SettingsModal from '../components/SettingsModal.vue'
+import OpmlImportModal from '../components/OpmlImportModal.vue'
+import RulesModal from '../components/RulesModal.vue'
+import ShortcutsModal from '../components/ShortcutsModal.vue'
+import ArticleBatchBar from '../components/ArticleBatchBar.vue'
 
 const GROUPED_PAGE_SIZE = 300
 // 侧边栏未读计数轮询间隔（页面隐藏时暂停）
@@ -169,7 +247,6 @@ const articles = ref([])
 const total = ref(0)
 const hasMore = ref(false)
 const articlesLoading = ref(false)
-const refreshing = ref(false)
 const sidebarOpen = ref(false)
 // 按源分组视图使用 offset 分页（page/size），与普通视图的游标分页互不影响
 const groupedPage = ref(1)
@@ -181,6 +258,21 @@ let pendingWrites = 0
 const articlesGate = createRequestGate()
 const overviewGate = createRequestGate()
 const statusGate = createRequestGate()
+
+const {
+  job: fetchJob,
+  running: refreshing,
+  start: startFetchJob,
+  retry: retryFetchJobAction,
+  resume: resumeFetchJob,
+  attach: attachFetchJob,
+} = useFetchJob({ onFinished: job => handleFetchJobFinished(job) })
+
+const fetchProgressText = computed(() => {
+  const job = fetchJob.value
+  if (!refreshing.value || !job?.total) return ''
+  return `${job.completed}/${job.total}`
+})
 
 const statusData = ref(null)
 const statusSummary = ref(null)
@@ -196,6 +288,40 @@ const accountSaving = ref(false)
 const accountUpdated = ref(0)
 const loggingOutAll = ref(false)
 const cleaning = ref(false)
+const backupExporting = ref(false)
+const backupImporting = ref(false)
+const apiTokens = ref([])
+const tokenCreating = ref(false)
+const tokensDeleting = ref(0)
+const createdToken = ref(null)
+
+const savedFilters = ref([])
+const activeSavedFilterId = ref(null)
+const showSavedFilterModal = ref(false)
+const savedFilterSaving = ref(false)
+
+const showOpmlModal = ref(false)
+const opmlPreviewData = ref(null)
+const opmlPreviewLoading = ref(false)
+const opmlImporting = ref(false)
+const pendingOpmlFile = ref(null)
+
+const rules = ref([])
+const showRulesModal = ref(false)
+const ruleSaving = ref(false)
+const ruleApplyingId = ref(0)
+
+const showShortcuts = ref(false)
+
+const articleSelectMode = ref(false)
+const selectedArticleIds = ref([])
+
+const diagnostics = ref({})
+const diagnosticsLoading = ref(0)
+const testResults = ref({})
+const testingId = ref(0)
+const reprobingId = ref(0)
+const resettingId = ref(0)
 
 const selectMode = ref(false)
 const selectedIds = ref([])
@@ -332,10 +458,11 @@ const cursorForPage = page => (page > 1 ? prefs.pageCursors[page - 1] || '' : ''
 
 const queryParams = pageOverride => {
   const page = pageOverride ?? (prefs.grouped ? groupedPage.value : prefs.page)
+  const hasReadSyntax = /\bis:(read|unread)\b/i.test(prefs.keyword || '')
   const params = {
     page,
     size: prefs.grouped ? GROUPED_PAGE_SIZE : prefs.pageSize,
-    read_status: prefs.filterStatus,
+    read_status: hasReadSyntax ? 'all' : prefs.filterStatus,
     sort: prefs.sortOrder,
     range: prefs.timeRange,
   }
@@ -459,6 +586,7 @@ watch([filterSignature, () => prefs.page], ([signature], [previous]) => {
 let keywordTimer = null
 const onKeywordInput = value => {
   keywordInput.value = value
+  activeSavedFilterId.value = null
   clearTimeout(keywordTimer)
   keywordTimer = setTimeout(() => {
     prefs.keyword = value.trim()
@@ -467,6 +595,7 @@ const onKeywordInput = value => {
 
 const selectCollection = collection => {
   sidebarOpen.value = false
+  activeSavedFilterId.value = null
   if (collection === 'starred') {
     prefs.starredOnly = true
   } else {
@@ -477,6 +606,7 @@ const selectCollection = collection => {
 }
 
 const selectFeed = id => {
+  activeSavedFilterId.value = null
   prefs.starredOnly = false
   prefs.selectedFolderId = null
   prefs.selectedFeedId = id
@@ -484,18 +614,19 @@ const selectFeed = id => {
 }
 
 const selectFolder = id => {
+  activeSavedFilterId.value = null
   prefs.starredOnly = false
   prefs.selectedFeedId = null
   prefs.selectedFolderId = id
   sidebarOpen.value = false
 }
 
-const setFilter = value => { prefs.filterStatus = value }
-const setSort = value => { prefs.sortOrder = value }
-const setRange = value => { prefs.timeRange = value }
+const setFilter = value => { activeSavedFilterId.value = null; prefs.filterStatus = value }
+const setSort = value => { activeSavedFilterId.value = null; prefs.sortOrder = value }
+const setRange = value => { activeSavedFilterId.value = null; prefs.timeRange = value }
 const setViewMode = value => { prefs.viewMode = value }
-const toggleGrouped = () => { prefs.grouped = !prefs.grouped }
-const toggleStarredOnly = () => { prefs.starredOnly = !prefs.starredOnly }
+const toggleGrouped = () => { activeSavedFilterId.value = null; prefs.grouped = !prefs.grouped }
+const toggleStarredOnly = () => { activeSavedFilterId.value = null; prefs.starredOnly = !prefs.starredOnly }
 
 const changePage = page => {
   if (page < 1 || page === prefs.page) return
@@ -635,7 +766,7 @@ const markAllRead = async () => {
     delete params.group
     delete params.cursor
     const res = await articlesApi.markAllRead(params)
-    toast.success(apiMessage(res.data, 'api.article.markedRead', { count: res.data.data?.affected ?? 0 }))
+    showUndoToast(res.data, 'api.article.markedRead', { count: res.data.data?.affected ?? 0 })
     articles.value.forEach(article => { article.is_read = true })
     await reloadAll()
   } catch (e) {
@@ -680,6 +811,15 @@ const saveFeed = async payload => {
     if (payload.folder_id !== payload.original_folder_id) {
       changes.folder_id = payload.folder_id
     }
+    if (payload.fetch_paused !== payload.original_fetch_paused) changes.fetch_paused = payload.fetch_paused
+    if ((payload.fetch_interval || '') !== (payload.original_fetch_interval || '')) changes.fetch_interval = payload.fetch_interval
+    if (payload.fetch_priority !== payload.original_fetch_priority) changes.fetch_priority = payload.fetch_priority
+    const retention = payload.retention_days ?? null
+    const originalRetention = payload.original_retention_days ?? null
+    if (retention !== originalRetention) changes.retention_days = retention
+    if (payload.auto_disable_after_failures !== payload.original_auto_disable_after_failures) {
+      changes.auto_disable_after_failures = payload.auto_disable_after_failures
+    }
     if (Object.keys(changes).length) await feedsApi.update(payload.id, changes)
 
     toast.success(t('toast.saved'))
@@ -713,40 +853,54 @@ const deleteFeed = async feed => {
   }
 }
 
+const handleFetchJobFinished = async job => {
+  if (!job) return
+  if (job.total > 0) {
+    let message = t(job.timed_out ? 'api.fetch.timedOut' : 'api.fetch.completed', {
+      succeeded: job.succeeded,
+      failed: job.failed,
+      new_articles: job.new_articles,
+    })
+    if (job.skipped_old > 0) message += t('api.fetch.skipped', { count: job.skipped_old })
+    if (job.failed > 0 || job.timed_out) toast.warn(message)
+    else toast.success(message)
+  }
+  await reloadAll()
+  if (showStatusPanel.value) await loadStatus()
+}
+
 const refreshFeed = async id => {
   try {
-    const res = await feedsApi.batch({ action: 'refresh', ids: [id] })
-    const summary = res.data.data?.summary
-    toast.success(summary ? t('toast.refreshDone', { count: summary.new_articles }) : apiMessage(res.data, 'api.feed.refreshed'))
-    await reloadAll()
-    await loadStatus()
+    const result = await startFetchJob({ feed_ids: [id] })
+    if (result.noFeeds) {
+      toast.info(apiMessage(result.response.data, 'api.fetch.noFeeds'))
+      return
+    }
+    if (result.alreadyRunning) toast.info(t('toast.refreshAlreadyRunning'))
   } catch (e) {
     toast.error(errMsg(e, t('toast.refreshFailed')))
   }
 }
 
 const refreshAll = async () => {
-  refreshing.value = true
+  if (refreshing.value) return
   try {
-    const res = await maintenanceApi.fetchAll()
-    const summary = res.data.data
-    if (summary && summary.total) {
-      let message = apiMessage(res.data, summary.timed_out ? 'api.fetch.timedOut' : 'api.fetch.completed', {
-        succeeded: summary.succeeded,
-        failed: summary.failed,
-        new_articles: summary.new_articles,
-      })
-      if (summary.skipped_old > 0) message += t('api.fetch.skipped', { count: summary.skipped_old })
-      summary.failed > 0 ? toast.warn(message) : toast.success(message)
-    } else {
-      toast.info(apiMessage(res.data, 'api.fetch.noFeeds'))
+    const result = await startFetchJob({})
+    if (result.noFeeds) {
+      toast.info(apiMessage(result.response.data, 'api.fetch.noFeeds'))
+      return
     }
-    await reloadAll()
-    if (showStatusPanel.value) await loadStatus()
+    if (result.alreadyRunning) toast.info(t('toast.refreshAlreadyRunning'))
   } catch (e) {
     toast.error(errMsg(e, t('toast.updateFailed')))
-  } finally {
-    refreshing.value = false
+  }
+}
+
+const retryFetchJob = async jobId => {
+  try {
+    await retryFetchJobAction(jobId)
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.refreshFailed')))
   }
 }
 
@@ -778,11 +932,12 @@ const dismissSuggestion = id => {
 // ---------- 设置 ----------
 const loadSettings = async () => {
   try {
-    const [settingsRes, accountRes] = await Promise.all([settingsApi.get(), accountApi.get()])
+    const [settingsRes, accountRes, tokensRes] = await Promise.all([settingsApi.get(), accountApi.get(), tokensApi.list()])
     if (settingsRes.data.code === 200) {
       const account = accountRes.data.code === 200 ? accountRes.data.data : null
       settingsData.value = { ...settingsRes.data.data, account }
     }
+    if (tokensRes.data.code === 200) apiTokens.value = tokensRes.data.data || []
   } catch (e) {
     if (showSettingsPanel.value) toast.error(errMsg(e, t('toast.loadSettingsFailed')))
   }
@@ -791,6 +946,7 @@ const loadSettings = async () => {
 const openSettingsPanel = async () => {
   sidebarOpen.value = false
   showStatusPanel.value = false
+  createdToken.value = null
   showSettingsPanel.value = true
   await loadSettings()
 }
@@ -832,10 +988,13 @@ const saveAccount = async payload => {
 
 const cleanup = async ({ days, scope, vacuum } = {}) => {
   if (cleaning.value) return
-  const retentionDays = days ?? settingsData.value?.settings?.retention_days ?? 0
-  const retentionScope = scope ?? settingsData.value?.settings?.retention_scope ?? 'read'
+  const current = settingsData.value?.settings || {}
+  const retentionDays = days ?? current.retention_days ?? 0
+  const retentionScope = scope ?? current.retention_scope ?? 'read'
+  const usePolicies = (days === undefined || days === current.retention_days) &&
+    (scope === undefined || scope === current.retention_scope)
 
-  if (!retentionDays) {
+  if (!usePolicies && !retentionDays) {
     toast.warn(t('toast.cleanupNoRetention'))
     return
   }
@@ -846,7 +1005,9 @@ const cleanup = async ({ days, scope, vacuum } = {}) => {
   )
   const ok = await toast.confirm({
     title: t('dashboard.confirm.cleanup.title'),
-    message: t('dashboard.confirm.cleanup.message', { scope: scopeText }),
+    message: usePolicies
+      ? t('dashboard.confirm.cleanup.policyMessage')
+      : t('dashboard.confirm.cleanup.message', { scope: scopeText }),
     confirmText: t('dashboard.confirm.cleanup.confirm'),
     danger: true,
   })
@@ -854,7 +1015,11 @@ const cleanup = async ({ days, scope, vacuum } = {}) => {
 
   cleaning.value = true
   try {
-    const res = await maintenanceApi.cleanup(retentionDays, retentionScope, !!vacuum)
+    const res = await maintenanceApi.cleanup(
+      usePolicies ? undefined : retentionDays,
+      usePolicies ? undefined : retentionScope,
+      !!vacuum,
+    )
     const deleted = res.data.data?.deleted ?? 0
     toast.success(apiMessage(res.data, deleted > 0 ? 'api.cleanup.done' : 'api.cleanup.none', { count: deleted }))
     await reloadAll()
@@ -994,6 +1159,24 @@ const runBatch = async ({ action, move_to }) => {
 
   const ids = [...selectedIds.value]
 
+  if (action === 'refresh') {
+    try {
+      const result = await startFetchJob({ feed_ids: ids })
+      if (result.noFeeds) {
+        toast.info(apiMessage(result.response.data, 'api.fetch.noFeeds'))
+        return
+      }
+      if (result.alreadyRunning) {
+        toast.info(t('toast.refreshAlreadyRunning'))
+        return
+      }
+      toggleSelectMode()
+    } catch (e) {
+      toast.error(errMsg(e, t('toast.refreshFailed')))
+    }
+    return
+  }
+
   if (action === 'delete') {
     const ok = await toast.confirm({
       title: t('dashboard.confirm.batchDelete.title'),
@@ -1006,18 +1189,14 @@ const runBatch = async ({ action, move_to }) => {
 
   try {
     const res = await feedsApi.batch({ action, ids, move_to })
-    const summary = res.data.data?.summary
     const affected = res.data.data?.affected ?? ids.length
     const fallbackByAction = {
       delete: ['api.feed.batchDeleted', { count: affected }],
       mark_read: ['api.article.markedRead', { count: affected }],
-      refresh: ['api.feed.refreshed', {}],
       move: ['api.feed.moved', { count: affected }],
     }
     const [fallbackKey, fallbackParams] = fallbackByAction[action] || ['toast.operationDone', {}]
-    let message = apiMessage(res.data, fallbackKey, fallbackParams)
-    if (summary && action === 'refresh') message = t('toast.refreshDone', { count: summary.new_articles })
-    toast.success(message)
+    toast.success(apiMessage(res.data, fallbackKey, fallbackParams))
     if (action === 'delete') toggleSelectMode()
     await reloadAll()
     if (showStatusPanel.value) await loadStatus()
@@ -1037,9 +1216,40 @@ const saveOrder = async items => {
 }
 
 // ---------- OPML ----------
-const importOpml = async file => {
+const previewOpml = async file => {
+  pendingOpmlFile.value = file
+  opmlPreviewData.value = null
+  opmlPreviewLoading.value = true
+  showOpmlModal.value = true
   const formData = new FormData()
   formData.append('file', file)
+  try {
+    const res = await feedsApi.previewOpml(formData)
+    if (res.data.code === 200) opmlPreviewData.value = res.data.data
+    else showOpmlModal.value = false
+  } catch (e) {
+    showOpmlModal.value = false
+    toast.error(errMsg(e, t('toast.importFailed')))
+  } finally {
+    opmlPreviewLoading.value = false
+  }
+}
+
+const closeOpmlModal = () => {
+  if (opmlImporting.value) return
+  showOpmlModal.value = false
+  pendingOpmlFile.value = null
+  opmlPreviewData.value = null
+}
+
+const confirmOpmlImport = async ({ selected, autoDiscover, fetchMode }) => {
+  if (!pendingOpmlFile.value || opmlImporting.value) return
+  opmlImporting.value = true
+  const formData = new FormData()
+  formData.append('file', pendingOpmlFile.value)
+  if (Array.isArray(selected)) formData.append('selected', JSON.stringify(selected))
+  formData.append('auto_discover', autoDiscover ? 'true' : 'false')
+  formData.append('fetch_mode', fetchMode || 'background')
   try {
     const res = await feedsApi.importOpml(formData)
     toast.success(apiMessage(res.data, 'api.opml.imported', {
@@ -1047,9 +1257,18 @@ const importOpml = async file => {
       skipped: res.data.data?.skipped ?? 0,
       new_folders: res.data.data?.new_folders ?? 0,
     }))
+    const jobId = res.data.data?.job_id
+    showOpmlModal.value = false
+    pendingOpmlFile.value = null
+    opmlPreviewData.value = null
     await reloadAll()
+    if (jobId) {
+      attachFetchJob(jobId, { announce: true }).catch(() => {})
+    }
   } catch (e) {
     toast.error(errMsg(e, t('toast.importFailed')))
+  } finally {
+    opmlImporting.value = false
   }
 }
 
@@ -1074,10 +1293,405 @@ const logout = async () => {
   router.push('/login')
 }
 
+// ---------- 文章批量操作与撤销 ----------
+const undoArticles = async token => {
+  if (!token) return
+  try {
+    const res = await articlesApi.undo(token)
+    toast.success(apiMessage(res.data, 'api.article.undone', { count: res.data.data?.affected ?? 0 }))
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.undoFailed')))
+  }
+}
+
+const showUndoToast = (responseData, fallbackKey, fallbackParams) => {
+  const message = apiMessage(responseData, fallbackKey, fallbackParams)
+  const token = responseData?.data?.undo_token
+  if (token) {
+    toast.action(message, {
+      type: 'success',
+      label: t('toast.undo'),
+      duration: 8000,
+      onClick: () => undoArticles(token),
+    })
+  } else {
+    toast.success(message)
+  }
+}
+
+const toggleArticleSelectMode = () => {
+  articleSelectMode.value = !articleSelectMode.value
+  selectedArticleIds.value = []
+}
+
+const toggleArticleSelected = id => {
+  const index = selectedArticleIds.value.indexOf(id)
+  if (index >= 0) selectedArticleIds.value.splice(index, 1)
+  else selectedArticleIds.value.push(id)
+}
+
+const selectAllArticles = () => {
+  const all = articles.value.length > 0 && articles.value.every(item => selectedArticleIds.value.includes(item.id))
+  selectedArticleIds.value = all ? [] : articles.value.map(item => item.id)
+}
+
+const runArticleBatch = async action => {
+  if (!selectedArticleIds.value.length) {
+    toast.warn(t('toast.selectArticlesFirst'))
+    return
+  }
+  const ids = [...selectedArticleIds.value]
+  try {
+    const res = await articlesApi.batch({ action, ids })
+    showUndoToast(res.data, 'api.article.batchUpdated', { count: res.data.data?.affected ?? 0 })
+    selectedArticleIds.value = []
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  }
+}
+
+const markAboveRead = async article => {
+  if (!article) return
+  const params = { ...queryParams() }
+  delete params.page
+  delete params.size
+  delete params.group
+  delete params.cursor
+  try {
+    const res = await articlesApi.markAboveRead(article.id, params)
+    showUndoToast(res.data, 'api.article.markedRead', { count: res.data.data?.affected ?? 0 })
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.updateReadFailed')))
+  }
+}
+
+// ---------- 保存筛选（智能列表） ----------
+const loadSavedFilters = async () => {
+  try {
+    const res = await savedFiltersApi.list()
+    if (res.data.code === 200) savedFilters.value = res.data.data || []
+  } catch (e) { /* 轮询失败保持旧数据 */ }
+}
+
+const currentFilterParams = () => ({
+  keyword: prefs.keyword,
+  filter_status: prefs.filterStatus,
+  starred_only: prefs.starredOnly,
+  time_range: prefs.timeRange,
+  sort_order: prefs.sortOrder,
+  view_mode: prefs.viewMode,
+  grouped: prefs.grouped,
+  page_size: prefs.pageSize,
+  feed_id: prefs.selectedFeedId,
+  folder_id: prefs.selectedFolderId,
+})
+
+const openSaveFilter = () => {
+  sidebarOpen.value = false
+  showSavedFilterModal.value = true
+}
+
+const saveCurrentFilter = async name => {
+  savedFilterSaving.value = true
+  try {
+    const res = await savedFiltersApi.create({ name, params: currentFilterParams() })
+    toast.success(apiMessage(res.data, 'api.savedFilter.created'))
+    showSavedFilterModal.value = false
+    await loadSavedFilters()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.saveFailed')))
+  } finally {
+    savedFilterSaving.value = false
+  }
+}
+
+const applySavedFilter = filter => {
+  const p = filter.params || {}
+  const feedExists = p.feed_id && feeds.value.some(feed => feed.id === p.feed_id)
+  const folderExists = p.folder_id && folders.value.some(folder => folder.id === p.folder_id)
+  prefs.keyword = typeof p.keyword === 'string' ? p.keyword : ''
+  keywordInput.value = prefs.keyword
+  prefs.filterStatus = ['unread', 'all', 'read'].includes(p.filter_status) ? p.filter_status : 'unread'
+  prefs.starredOnly = !!p.starred_only
+  prefs.timeRange = ['all', 'today', '3d', '7d'].includes(p.time_range) ? p.time_range : 'all'
+  prefs.sortOrder = p.sort_order === 'asc' ? 'asc' : 'desc'
+  prefs.viewMode = ['card', 'compact', 'title'].includes(p.view_mode) ? p.view_mode : 'card'
+  prefs.grouped = !!p.grouped
+  prefs.pageSize = [10, 20, 50, 100].includes(p.page_size) ? p.page_size : 10
+  prefs.selectedFeedId = feedExists ? p.feed_id : null
+  prefs.selectedFolderId = !feedExists && folderExists ? p.folder_id : null
+  prefs.page = 1
+  prefs.pageCursors = []
+  groupedPage.value = 1
+  activeSavedFilterId.value = filter.id
+  sidebarOpen.value = false
+}
+
+const deleteSavedFilter = async filter => {
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.deleteSavedFilter.title'),
+    message: t('dashboard.confirm.deleteSavedFilter.message', { name: filter.name }),
+    confirmText: t('dashboard.confirm.deleteSavedFilter.confirm'),
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    const res = await savedFiltersApi.remove(filter.id)
+    toast.success(apiMessage(res.data, 'api.savedFilter.deleted'))
+    if (activeSavedFilterId.value === filter.id) activeSavedFilterId.value = null
+    await loadSavedFilters()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.deleteFailed')))
+  }
+}
+
+// ---------- 规则引擎 ----------
+const loadRules = async () => {
+  try {
+    const res = await rulesApi.list()
+    if (res.data.code === 200) rules.value = res.data.data || []
+  } catch (e) {
+    if (showRulesModal.value) toast.error(errMsg(e, t('toast.loadRulesFailed')))
+  }
+}
+
+const openRules = async () => {
+  sidebarOpen.value = false
+  showStatusPanel.value = false
+  showSettingsPanel.value = false
+  showRulesModal.value = true
+  await loadRules()
+}
+
+const createRule = async payload => {
+  ruleSaving.value = true
+  try {
+    const res = await rulesApi.create(payload)
+    toast.success(apiMessage(res.data, 'api.rule.created'))
+    await loadRules()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.saveFailed')))
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+const updateRule = async ({ id, payload }) => {
+  ruleSaving.value = true
+  try {
+    const res = await rulesApi.update(id, payload)
+    toast.success(apiMessage(res.data, 'api.rule.updated'))
+    await loadRules()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.saveFailed')))
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+const toggleRule = async ({ rule, enabled }) => {
+  try {
+    await rulesApi.update(rule.id, { enabled })
+    await loadRules()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.saveFailed')))
+  }
+}
+
+const deleteRule = async rule => {
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.deleteRule.title'),
+    message: t('dashboard.confirm.deleteRule.message', { name: rule.name }),
+    confirmText: t('dashboard.confirm.deleteRule.confirm'),
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    const res = await rulesApi.remove(rule.id)
+    toast.success(apiMessage(res.data, 'api.rule.deleted'))
+    await loadRules()
+    await reloadAll()
+    if (showStatusPanel.value) await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.deleteFailed')))
+  }
+}
+
+const applyRule = async rule => {
+  ruleApplyingId.value = rule.id
+  try {
+    const res = await rulesApi.apply(rule.id)
+    toast.success(apiMessage(res.data, 'api.rule.applied', { count: res.data.data?.affected ?? 0 }))
+    await reloadAll()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  } finally {
+    ruleApplyingId.value = 0
+  }
+}
+
+// ---------- 订阅诊断 ----------
+const loadFeedDiagnostics = async id => {
+  diagnosticsLoading.value = id
+  try {
+    const res = await feedsApi.diagnostics(id)
+    if (res.data.code === 200) diagnostics.value = { ...diagnostics.value, [id]: res.data.data }
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.loadDiagnosticsFailed')))
+  } finally {
+    if (diagnosticsLoading.value === id) diagnosticsLoading.value = 0
+  }
+}
+
+const testFeed = async feed => {
+  testingId.value = feed.id
+  try {
+    const res = await feedsApi.test(feed.id)
+    testResults.value = { ...testResults.value, [feed.id]: res.data.data }
+    if (res.data.data?.ok) toast.success(t('toast.feedTestOk'))
+    else toast.warn(t('toast.feedTestFailed'))
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  } finally {
+    if (testingId.value === feed.id) testingId.value = 0
+  }
+}
+
+const reprobeFeed = async feed => {
+  reprobingId.value = feed.id
+  try {
+    const res = await feedsApi.reprobe(feed.id)
+    const found = !!res.data.data?.suggested_url
+    toast.success(apiMessage(res.data, found ? 'api.feed.reprobed' : 'api.feed.noAlternativeFound'))
+    await reloadAll()
+    if (showStatusPanel.value) await loadStatus()
+    if (diagnostics.value[feed.id]) await loadFeedDiagnostics(feed.id)
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  } finally {
+    if (reprobingId.value === feed.id) reprobingId.value = 0
+  }
+}
+
+const resetFeedFailures = async feed => {
+  resettingId.value = feed.id
+  try {
+    const res = await feedsApi.resetFailures(feed.id)
+    toast.success(apiMessage(res.data, 'api.feed.failuresReset'))
+    await reloadAll()
+    if (showStatusPanel.value) await loadStatus()
+    if (diagnostics.value[feed.id]) await loadFeedDiagnostics(feed.id)
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  } finally {
+    if (resettingId.value === feed.id) resettingId.value = 0
+  }
+}
+
+// ---------- 数据备份 ----------
+const exportBackup = async () => {
+  backupExporting.value = true
+  try {
+    const res = await backupApi.export()
+    const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const stamp = new Date().toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '')
+    a.href = url
+    a.download = `rss-tracker-backup-${stamp}.json`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    toast.success(t('toast.backupExported'))
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.exportFailed')))
+  } finally {
+    backupExporting.value = false
+  }
+}
+
+const importBackup = async file => {
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.restoreBackup.title'),
+    message: t('dashboard.confirm.restoreBackup.message'),
+    confirmText: t('dashboard.confirm.restoreBackup.confirm'),
+    danger: true,
+  })
+  if (!ok) return
+  backupImporting.value = true
+  const formData = new FormData()
+  formData.append('file', file)
+  try {
+    const res = await backupApi.import(formData)
+    toast.success(apiMessage(res.data, 'api.backup.restored', {
+      feeds: res.data.data?.feeds ?? 0,
+      articles: res.data.data?.articles ?? 0,
+    }))
+    showSettingsPanel.value = false
+    await loadOverview()
+    await loadArticles()
+    await loadSavedFilters()
+    await loadSettings()
+    if (showStatusPanel.value) await loadStatus()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.restoreFailed')))
+  } finally {
+    backupImporting.value = false
+  }
+}
+
+// ---------- API 令牌 ----------
+const refreshTokens = async () => {
+  const res = await tokensApi.list()
+  if (res.data.code === 200) apiTokens.value = res.data.data || []
+}
+
+const createToken = async payload => {
+  tokenCreating.value = true
+  try {
+    const res = await tokensApi.create(payload)
+    createdToken.value = res.data.data || null
+    toast.success(apiMessage(res.data, 'api.token.created'))
+    await refreshTokens()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.operationFailed')))
+  } finally {
+    tokenCreating.value = false
+  }
+}
+
+const deleteToken = async token => {
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.deleteToken.title'),
+    message: t('dashboard.confirm.deleteToken.message', { name: token.name }),
+    confirmText: t('dashboard.confirm.deleteToken.confirm'),
+    danger: true,
+  })
+  if (!ok) return
+  tokensDeleting.value = token.id
+  try {
+    const res = await tokensApi.remove(token.id)
+    toast.success(apiMessage(res.data, 'api.token.deleted'))
+    if (createdToken.value?.id === token.id) createdToken.value = null
+    await refreshTokens()
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.deleteFailed')))
+  } finally {
+    tokensDeleting.value = 0
+  }
+}
+
+
 // ---------- 键盘快捷键 ----------
 const anyModalOpen = () =>
   showAddModal.value || showEditModal.value || showFolderModal.value ||
-  showStatusPanel.value || showSettingsPanel.value || !!toast.state.confirm
+  showStatusPanel.value || showSettingsPanel.value || showOpmlModal.value ||
+  showRulesModal.value || showSavedFilterModal.value || showShortcuts.value ||
+  !!toast.state.confirm
 
 const scrollSelectedIntoView = () => {
   nextTick(() => {
@@ -1109,9 +1723,14 @@ useKeyboard({
   onStar: () => { if (selectedArticle.value) toggleStar(selectedArticle.value) },
   onRefresh: () => refreshAll(),
   onSearch: () => headerRef.value?.focusSearch(),
+  onHelp: () => { showShortcuts.value = true },
   onEscape: () => {
     if (showSettingsPanel.value) showSettingsPanel.value = false
     else if (showStatusPanel.value) showStatusPanel.value = false
+    else if (showRulesModal.value) showRulesModal.value = false
+    else if (showOpmlModal.value) closeOpmlModal()
+    else if (showSavedFilterModal.value) showSavedFilterModal.value = false
+    else if (showShortcuts.value) showShortcuts.value = false
     else if (showAddModal.value) showAddModal.value = false
     else if (showEditModal.value) showEditModal.value = false
     else if (showFolderModal.value) showFolderModal.value = false
@@ -1131,6 +1750,8 @@ onMounted(async () => {
   await loadOverview().catch(() => {})
   await loadArticles()
   loadStatus()
+  loadSavedFilters()
+  resumeFetchJob()
   if (!remindDefaultCredentials) loadSettings()
   document.addEventListener('visibilitychange', onVisibilityChange)
   sidebarTimer = setInterval(() => {

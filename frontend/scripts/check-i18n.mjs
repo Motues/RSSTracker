@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, '..', '..')
 const catalogs = { 'zh-CN': zhCN, 'en-US': enUS }
 const LOCALE_CODES = Object.keys(catalogs)
 const PLURAL_SUFFIXES = new Set(['zero', 'one', 'two', 'few', 'many', 'other'])
-const NAMESPACES = 'common|theme|login|sidebar|header|timeRange|time|dashboard|toast|folderModal|addFeed|editFeed|feedRow|article|batch|settings|status|errors|api'
+const NAMESPACES = 'common|theme|login|sidebar|header|timeRange|time|dashboard|toast|folderModal|addFeed|editFeed|feedRow|article|batch|settings|status|errors|api|shortcuts|rules|savedFilters|opmlPreview|articleBatch'
 
 function flatten(source, prefix = '', target = {}) {
   for (const [key, value] of Object.entries(source || {})) {

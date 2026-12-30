@@ -23,6 +23,50 @@
         <LocaleSwitcher variant="segmented" />
       </section>
 
+      <!-- 外观 -->
+      <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+        <div class="flex items-start gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/20">
+            <i class="ph ph-palette text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.appearance.title') }}</h4>
+            <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.appearance.description') }}</p>
+          </div>
+        </div>
+        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <span class="field-label mb-1.5">{{ $t('settings.appearance.theme') }}</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="option in themeOptions" :key="option.value" type="button" :class="chipClass(theme === option.value)" @click="setTheme(option.value)">
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <div>
+            <span class="field-label mb-1.5">{{ $t('settings.appearance.accent') }}</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <button v-for="option in accentOptions" :key="option.value" type="button"
+                      class="flex h-7 w-7 items-center justify-center rounded-full border-2 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+                      :class="accent === option.value ? 'border-gray-900 dark:border-white' : 'border-transparent'"
+                      :style="{ backgroundColor: option.color }"
+                      :title="option.label" :aria-label="option.label" :aria-pressed="accent === option.value"
+                      @click="setAccent(option.value)">
+                <i v-if="accent === option.value" class="ph ph-check text-xs text-white"></i>
+              </button>
+            </div>
+          </div>
+          <div>
+            <span class="field-label mb-1.5">{{ $t('settings.appearance.density') }}</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="option in densityOptions" :key="option.value" type="button" :class="chipClass(density === option.value)" @click="setDensity(option.value)">
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- 账号与安全 -->
       <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
         <div class="flex items-start gap-3">
@@ -206,6 +250,96 @@
           </div>
         </div>
       </section>
+
+      <!-- 数据备份 -->
+      <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+        <div class="flex items-start gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-neutral-800 dark:text-neutral-400 dark:ring-neutral-700">
+            <i class="ph ph-database text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.backup.title') }}</h4>
+            <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.backup.description') }}</p>
+          </div>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" :class="ghostButton" :disabled="backupExporting" @click="emit('export-backup')">
+            <i :class="['ph', backupExporting ? 'ph-spinner animate-spin' : 'ph-download-simple']"></i>{{ $t('settings.backup.export') }}
+          </button>
+          <label :class="[ghostButton, 'cursor-pointer', backupImporting ? 'pointer-events-none opacity-50' : '']">
+            <i :class="['ph', backupImporting ? 'ph-spinner animate-spin' : 'ph-upload-simple']"></i>{{ $t('settings.backup.import') }}
+            <input type="file" accept=".json,application/json" class="hidden" :disabled="backupImporting" @change="onBackupFileSelected">
+          </label>
+        </div>
+        <p class="mt-2 text-[11px] leading-relaxed text-amber-600 dark:text-amber-300">{{ $t('settings.backup.importHint') }}</p>
+      </section>
+
+      <!-- API 令牌 -->
+      <section class="rounded-2xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-950/30">
+        <div class="flex items-start gap-3">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-neutral-800 dark:text-neutral-400 dark:ring-neutral-700">
+            <i class="ph ph-key text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-sm font-semibold text-gray-900 dark:text-neutral-100">{{ $t('settings.tokens.title') }}</h4>
+            <p class="mt-0.5 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.tokens.description') }}</p>
+          </div>
+        </div>
+
+        <form class="mt-3 flex flex-wrap items-end gap-2" @submit.prevent="submitToken">
+          <div class="min-w-[160px] flex-1">
+            <label class="field-label mb-1.5" for="token-name">{{ $t('settings.tokens.name') }}</label>
+            <input id="token-name" v-model.trim="tokenForm.name" type="text" maxlength="60" :placeholder="$t('settings.tokens.namePlaceholder')" class="input-field w-full">
+          </div>
+          <div class="w-40">
+            <span class="field-label mb-1.5">{{ $t('settings.tokens.scope') }}</span>
+            <BaseDropdown v-model="tokenForm.scope" :options="tokenScopeOptions" size="sm" block :title="$t('settings.tokens.scope')" />
+          </div>
+          <button type="submit" :disabled="tokenCreating || !tokenForm.name" class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white transition-colors hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50">
+            <i :class="['ph', tokenCreating ? 'ph-spinner animate-spin' : 'ph-plus']"></i>{{ $t('settings.tokens.create') }}
+          </button>
+        </form>
+        <p class="mt-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.tokens.scopeHint') }}</p>
+
+        <div v-if="createdToken" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-500/30 dark:bg-emerald-500/5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-emerald-800 dark:text-emerald-200">{{ $t('settings.tokens.createdTitle') }}</p>
+              <p class="mt-0.5 text-[11px] leading-relaxed text-emerald-700 dark:text-emerald-300">{{ $t('settings.tokens.createdHint') }}</p>
+            </div>
+            <button type="button" class="shrink-0 text-emerald-600 hover:text-emerald-800 dark:text-emerald-300" :title="$t('settings.tokens.clearCreated')" :aria-label="$t('settings.tokens.clearCreated')" @click="emit('clear-created-token')">
+              <i class="ph ph-x"></i>
+            </button>
+          </div>
+          <div class="mt-2 flex items-center gap-2">
+            <code class="min-w-0 flex-1 break-all rounded-lg bg-white px-2 py-1.5 font-mono text-[11px] text-gray-700 dark:bg-neutral-900 dark:text-neutral-200">{{ createdToken.token }}</code>
+            <button type="button" :class="ghostButton" @click="copyCreatedToken">
+              <i class="ph ph-copy"></i>{{ $t('settings.tokens.copy') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="tokens.length === 0" class="mt-3 rounded-xl border border-dashed border-gray-200 px-3 py-4 text-center text-[11px] text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+          {{ $t('settings.tokens.empty') }}
+        </div>
+        <div v-else class="mt-3 space-y-1.5">
+          <div v-for="token in tokens" :key="token.id" class="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200/70 bg-white px-3 py-2 dark:border-neutral-800 dark:bg-neutral-900/60">
+            <div class="min-w-0 flex-1">
+              <p class="flex items-center gap-1.5 text-xs font-medium text-gray-800 dark:text-neutral-100">
+                <span class="truncate">{{ token.name }}</span>
+                <span class="shrink-0 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">{{ token.scope === 'refresh' ? $t('settings.tokens.scopeRefresh') : $t('settings.tokens.scopeRead') }}</span>
+              </p>
+              <p class="mt-0.5 truncate font-mono text-[10px] text-gray-400 dark:text-neutral-500">
+                {{ token.prefix }}… · {{ $t('settings.tokens.createdAt', { time: formatDateTime(token.created_at) }) }} · {{ token.last_used_at ? $t('settings.tokens.lastUsed', { time: formatDateTime(token.last_used_at) }) : $t('settings.tokens.neverUsed') }}
+              </p>
+            </div>
+            <button type="button" class="inline-flex h-7 items-center gap-1 rounded-lg border border-red-200 px-2 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
+                    :disabled="tokensDeleting === token.id" @click="emit('delete-token', token)">
+              <i :class="['ph', tokensDeleting === token.id ? 'ph-spinner animate-spin' : 'ph-trash']"></i>{{ $t('settings.tokens.delete') }}
+            </button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <template #footer>
@@ -226,9 +360,14 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
+import BaseDropdown from './BaseDropdown.vue'
 import LocaleSwitcher from './LocaleSwitcher.vue'
 import { t } from '../i18n'
 import { validateSettingsForm } from '../utils/settingsValidation'
+import { formatDateTime } from '../utils/format'
+import { useAppearance } from '../composables/useAppearance'
+import { useTheme } from '../composables/useTheme'
+import { useToast } from '../composables/useToast'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -237,10 +376,67 @@ const props = defineProps({
   accountSaving: { type: Boolean, default: false },
   accountUpdated: { type: Number, default: 0 },
   loggingOutAll: { type: Boolean, default: false },
+  backupExporting: { type: Boolean, default: false },
+  backupImporting: { type: Boolean, default: false },
+  tokens: { type: Array, default: () => [] },
+  tokenCreating: { type: Boolean, default: false },
+  tokensDeleting: { type: Number, default: 0 },
+  createdToken: { type: Object, default: null },
   data: { type: Object, default: null },
 })
 
-const emit = defineEmits(['close', 'save', 'cleanup', 'save-account', 'logout-all'])
+const emit = defineEmits(['close', 'save', 'cleanup', 'save-account', 'logout-all', 'export-backup', 'import-backup', 'create-token', 'delete-token', 'clear-created-token'])
+
+const toast = useToast()
+const { accent, density, setAccent, setDensity } = useAppearance()
+const { theme, setTheme } = useTheme()
+
+const themeOptions = computed(() => [
+  { value: 'light', label: t('theme.light') },
+  { value: 'dark', label: t('theme.dark') },
+  { value: 'system', label: t('theme.system') },
+])
+const accentOptions = computed(() => [
+  { value: 'orange', color: '#EF7A3C', label: t('settings.appearance.accentOrange') },
+  { value: 'blue', color: '#3B82F6', label: t('settings.appearance.accentBlue') },
+  { value: 'green', color: '#10B981', label: t('settings.appearance.accentGreen') },
+  { value: 'purple', color: '#8B5CF6', label: t('settings.appearance.accentPurple') },
+  { value: 'rose', color: '#F43F5E', label: t('settings.appearance.accentRose') },
+  { value: 'teal', color: '#14B8A6', label: t('settings.appearance.accentTeal') },
+])
+const densityOptions = computed(() => [
+  { value: 'comfortable', label: t('settings.appearance.densityComfortable') },
+  { value: 'compact', label: t('settings.appearance.densityCompact') },
+])
+const tokenScopeOptions = computed(() => [
+  { value: 'read', label: t('settings.tokens.scopeRead') },
+  { value: 'refresh', label: t('settings.tokens.scopeRefresh') },
+])
+const tokenForm = reactive({ name: '', scope: 'read' })
+const tokensDeleting = computed(() => props.tokensDeleting)
+
+const onBackupFileSelected = event => {
+  const file = event.target.files?.[0]
+  if (file) emit('import-backup', file)
+  event.target.value = ''
+}
+
+const submitToken = () => {
+  const name = tokenForm.name.trim()
+  if (!name || props.tokenCreating) return
+  emit('create-token', { name, scope: tokenForm.scope })
+  tokenForm.name = ''
+}
+
+const copyCreatedToken = async () => {
+  if (!props.createdToken?.token) return
+  try {
+    await navigator.clipboard.writeText(props.createdToken.token)
+    toast.success(t('settings.tokens.copied'))
+  } catch (e) {
+    toast.error(t('settings.tokens.copyFailed'))
+  }
+}
 
 const MIN_PASSWORD_LENGTH = 8
 const MAX_PASSWORD_LENGTH = 128

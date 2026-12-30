@@ -9,9 +9,9 @@ export const toastState = reactive({
 
 let seed = 0
 
-function push(message, type, duration) {
+function push(message, type, duration, action = null) {
   const id = ++seed
-  toastState.toasts.push({ id, message: String(message), type })
+  toastState.toasts.push({ id, message: String(message), type, action })
   if (duration > 0) {
     setTimeout(() => dismiss(id), duration)
   }
@@ -53,6 +53,12 @@ export function useToast() {
     error: (message, duration = 5000) => push(message, 'error', duration),
     info: (message, duration = 3000) => push(message, 'info', duration),
     warn: (message, duration = 4000) => push(message, 'warn', duration),
+    action: (message, options = {}) => push(
+      message,
+      options.type || 'info',
+      options.duration ?? 6000,
+      options.label ? { label: options.label, onClick: options.onClick } : null,
+    ),
     dismiss,
     dismissAll,
     confirm: confirmDialog,

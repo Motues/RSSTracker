@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 
-// Gmail 风格快捷键：j/k 移动、Enter/o 打开、m 已读、s 收藏、g/G 首尾
+// Gmail 风格快捷键：j/k 移动、Enter/o 打开、m 已读、s 收藏、g/G 首尾、? 帮助
 export function useKeyboard(handlers = {}) {
   const isEditable = target => {
     if (!target) return false
@@ -54,6 +54,10 @@ export function useKeyboard(handlers = {}) {
       case '/':
         event.preventDefault()
         handlers.onSearch?.()
+        break
+      case '?':
+        event.preventDefault()
+        handlers.onHelp?.()
         break
       case 'Escape':
         handlers.onEscape?.()

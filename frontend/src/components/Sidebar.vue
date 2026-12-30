@@ -36,9 +36,43 @@
         <span class="flex-1 text-left">{{ $t('sidebar.fetchStatus') }}</span>
         <span v-if="counts.failed > 0" class="sidebar-badge sidebar-badge-danger">{{ counts.failed }}</span>
       </button>
+
+      <button type="button" class="sidebar-row sidebar-idle" @click="emit('open-rules')">
+        <i class="ph ph-funnel shrink-0 text-[17px] text-gray-400 dark:text-neutral-500"></i>
+        <span class="flex-1 text-left">{{ $t('sidebar.rules') }}</span>
+      </button>
     </nav>
 
     <div class="mx-3 mt-3 h-px shrink-0 bg-gray-200/80 dark:bg-neutral-800"></div>
+
+    <!-- 智能列表（保存的筛选） -->
+    <div class="shrink-0 px-3 pt-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-400 dark:text-neutral-500">{{ $t('sidebar.savedFilters') }}</span>
+          <span class="sidebar-badge sidebar-badge-idle font-normal">{{ savedFilters.length }}</span>
+        </div>
+        <button type="button" class="icon-btn text-brand-600 dark:text-brand-400" :title="$t('sidebar.saveCurrentFilter')" :aria-label="$t('sidebar.saveCurrentFilter')" @click="emit('save-filter')">
+          <i class="ph ph-bookmark-simple text-lg"></i>
+        </button>
+      </div>
+      <div v-if="savedFilters.length === 0" class="mt-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('sidebar.savedFiltersEmpty') }}</div>
+      <div v-else class="mt-1.5 space-y-0.5">
+        <div v-for="filter in savedFilters" :key="filter.id" class="group/filter relative flex items-center">
+          <button type="button" class="sidebar-row py-1.5 pr-7 text-[12px]"
+                  :class="activeSavedFilterId === filter.id ? 'sidebar-active' : 'sidebar-idle'"
+                  :title="filter.name" @click="emit('select-saved-filter', filter)">
+            <span v-if="activeSavedFilterId === filter.id" class="sidebar-accent"></span>
+            <i class="ph ph-funnel shrink-0 text-[14px] text-gray-400 dark:text-neutral-500"></i>
+            <span class="min-w-0 flex-1 truncate text-left">{{ filter.name }}</span>
+          </button>
+          <button type="button" class="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded text-gray-400 opacity-0 transition-opacity hover:bg-black/5 hover:text-red-500 group-hover/filter:opacity-100 focus-visible:opacity-100 dark:hover:bg-white/10"
+                  :title="$t('common.delete')" :aria-label="$t('common.delete')" @click.stop="emit('delete-saved-filter', filter)">
+            <i class="ph ph-x text-xs"></i>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- 订阅区标题与操作 -->
     <div class="shrink-0 px-3 pt-3">
@@ -200,10 +234,11 @@
               @clear="emit('toggle-select-mode')"
               @action="emit('batch', $event)" />
 
-    <div v-else class="shrink-0 space-y-1 border-t border-gray-200/80 px-3 py-2.5 text-[11px] leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+    <button v-else type="button" class="shrink-0 space-y-1 border-t border-gray-200/80 px-3 py-2.5 text-left text-[11px] leading-relaxed text-gray-400 transition-colors hover:bg-gray-50 hover:text-gray-600 dark:border-neutral-800 dark:text-neutral-500 dark:hover:bg-neutral-800/40 dark:hover:text-neutral-300"
+            @click="emit('open-help')">
       <p><span class="font-medium text-gray-500 dark:text-neutral-400">{{ $t('sidebar.shortcuts') }}</span><span class="mx-1 text-gray-300 dark:text-neutral-700">·</span>{{ $t('sidebar.shortcutsMove') }}</p>
       <p>{{ $t('sidebar.shortcutsActions') }}</p>
-    </div>
+    </button>
   </aside>
 </template>
 
@@ -222,6 +257,8 @@ const props = defineProps({
   starredOnly: { type: Boolean, default: false },
   statusPanelActive: { type: Boolean, default: false },
   counts: { type: Object, default: () => ({ all: 0, unread: 0, starred: 0, ungrouped: 0, failed: 0 }) },
+  savedFilters: { type: Array, default: () => [] },
+  activeSavedFilterId: { type: Number, default: null },
   selectMode: { type: Boolean, default: false },
   selectedIds: { type: Array, default: () => [] },
   open: { type: Boolean, default: false },
@@ -234,6 +271,7 @@ const emit = defineEmits([
   'new-folder', 'rename-folder', 'delete-folder', 'move-folder',
   'toggle-select-mode', 'toggle-select', 'select-all-feeds',
   'batch', 'reorder',
+  'open-rules', 'open-help', 'save-filter', 'select-saved-filter', 'delete-saved-filter',
 ])
 
 const collapsed = ref(new Set())

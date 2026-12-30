@@ -48,6 +48,48 @@
         </div>
       </div>
 
+      <!-- 异步刷新任务进度 -->
+      <div v-if="job" class="rounded-2xl border border-gray-200/80 bg-white p-3.5 dark:border-neutral-800 dark:bg-neutral-900">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
+              <i :class="['ph', job.status === 'running' ? 'ph-spinner animate-spin' : 'ph-list-checks']"></i>
+            </div>
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-gray-800 dark:text-neutral-100">{{ $t('status.job.title') }}</p>
+              <p class="mt-0.5 text-[11px] text-gray-400 dark:text-neutral-500">
+                {{ $t('status.job.progress', { completed: job.completed, total: job.total }) }} · {{ $t('status.job.new', { count: job.new_articles }) }} · {{ $t('status.job.failed', { count: job.failed }) }}
+                <template v-if="job.skipped_paused"> · {{ $t('status.job.paused', { count: job.skipped_paused }) }}</template>
+                <template v-if="job.skipped_not_due"> · {{ $t('status.job.notDue', { count: job.skipped_not_due }) }}</template>
+              </p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span :class="jobStatusClass(job.status)">{{ jobStatusLabel(job.status) }}</span>
+            <button v-if="job.status !== 'running' && job.failed > 0" type="button" :class="secondaryButton" @click="emit('retry-job', job.id)">
+              <i class="ph ph-arrow-clockwise"></i>{{ $t('status.job.retry') }}
+            </button>
+          </div>
+        </div>
+        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-neutral-800">
+          <div class="h-full rounded-full bg-brand-500 transition-all" :style="{ width: `${jobProgress}%` }"></div>
+        </div>
+        <div v-if="(job.feeds || []).length" class="mt-2.5 grid grid-cols-1 gap-1 sm:grid-cols-2">
+          <div v-for="item in job.feeds" :key="item.feed_id" class="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-gray-50/70 px-2 py-1 text-[11px] dark:bg-neutral-950/40">
+            <span class="flex min-w-0 items-center gap-1.5">
+              <span :class="['h-1.5 w-1.5 shrink-0 rounded-full', jobFeedDot(item.status)]"></span>
+              <span class="truncate text-gray-700 dark:text-neutral-200" :title="item.url">{{ item.title }}</span>
+            </span>
+            <span class="shrink-0 text-right text-gray-400 dark:text-neutral-500">
+              <template v-if="item.status === 'succeeded'">+{{ item.new_articles }}<template v-if="item.ignored_articles"> · {{ $t('status.job.ignored', { count: item.ignored_articles }) }}</template></template>
+              <template v-else-if="item.status === 'failed'"><span class="text-red-500" :title="item.error">{{ $t('status.job.feedFailed') }}</span></template>
+              <template v-else-if="item.status === 'skipped'">{{ jobReasonLabel(item.reason || 'not_due') }}</template>
+              <template v-else>{{ jobFeedStatusLabel(item.status) }}</template>
+            </span>
+          </div>
+        </div>
+      </div>
+
       <!-- 订阅明细 -->
       <div class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -70,6 +112,7 @@
               <div class="min-w-0">
                 <p class="flex min-w-0 items-center gap-1.5 text-sm font-medium text-gray-800 dark:text-neutral-100">
                   <i v-if="feed.is_failed" class="ph ph-warning-circle shrink-0 text-red-500" :title="feed.last_error || $t('status.failedTooltip')"></i>
+                  <i v-else-if="feed.fetch_paused" class="ph ph-pause-circle shrink-0 text-gray-400 dark:text-neutral-500" :title="feed.auto_disabled ? $t('feedRow.autoDisabledTooltip') : $t('feedRow.pausedTooltip')"></i>
                   <span class="truncate">{{ feed.display_title }}</span>
                 </p>
                 <p class="mt-0.5 truncate font-mono text-[11px] text-gray-400 dark:text-neutral-500" :title="feed.url">{{ feed.url }}</p>
@@ -79,6 +122,9 @@
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-1.5">
+              <span v-if="feed.fetch_paused" class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-neutral-800 dark:text-neutral-300">
+                <i class="ph ph-pause"></i>{{ feed.auto_disabled ? $t('status.autoDisabled') : $t('status.paused') }}
+              </span>
               <span v-if="feed.fetching" class="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
                 <i class="ph ph-spinner animate-spin"></i>{{ $t('status.fetching') }}
               </span>
@@ -97,6 +143,11 @@
             <span :class="metaChip"><i class="ph ph-newspaper"></i>{{ $t('status.articleCount', { count: feed.article_count }) }}</span>
             <span :class="metaChip"><i class="ph ph-envelope"></i>{{ $t('status.unreadCount', { count: feed.unread_count }) }}</span>
             <span v-if="feed.starred_count > 0" :class="metaChip"><i class="ph ph-star"></i>{{ $t('status.starredCount', { count: feed.starred_count }) }}</span>
+            <span v-if="feed.fetch_interval" :class="metaChip"><i class="ph ph-timer"></i>{{ $t('status.feedInterval', { interval: feed.fetch_interval }) }}</span>
+            <span v-if="feed.fetch_priority > 0" :class="metaChip"><i class="ph ph-arrow-up"></i>{{ $t('status.priorityHigh') }}</span>
+            <span v-else-if="feed.fetch_priority < 0" :class="metaChip"><i class="ph ph-arrow-down"></i>{{ $t('status.priorityLow') }}</span>
+            <span v-if="feed.retention_days !== null && feed.retention_days !== undefined" :class="metaChip"><i class="ph ph-broom"></i>{{ feed.retention_days === 0 ? $t('editFeed.retentionNever') : $t('editFeed.retentionDays', { count: feed.retention_days }) }}</span>
+            <span v-if="feed.last_http_status" :class="metaChip"><i class="ph ph-globe"></i>HTTP {{ feed.last_http_status }}</span>
           </div>
 
           <p v-if="feed.last_error" class="mt-2.5 flex items-start gap-1.5 rounded-lg border border-red-100 bg-red-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-red-600 dark:border-red-500/20 dark:bg-red-500/5 dark:text-red-300">
@@ -117,8 +168,62 @@
             </div>
           </div>
 
+          <div v-if="expanded.has(feed.id)" class="mt-3 space-y-3 rounded-xl border border-gray-200/80 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900/60">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" :class="secondaryButton" :disabled="testingId === feed.id" @click="emit('test-feed', feed)">
+                <i :class="['ph', testingId === feed.id ? 'ph-spinner animate-spin' : 'ph-plugs-connected']"></i>{{ $t('status.diagnostics.test') }}
+              </button>
+              <button type="button" :class="secondaryButton" :disabled="reprobingId === feed.id" @click="emit('reprobe-feed', feed)">
+                <i :class="['ph', reprobingId === feed.id ? 'ph-spinner animate-spin' : 'ph-magnifying-glass']"></i>{{ $t('status.diagnostics.reprobe') }}
+              </button>
+              <button type="button" :class="secondaryButton" :disabled="resettingId === feed.id" @click="emit('reset-failures', feed)">
+                <i :class="['ph', resettingId === feed.id ? 'ph-spinner animate-spin' : 'ph-arrow-counter-clockwise']"></i>{{ $t('status.diagnostics.resetFailures') }}
+              </button>
+            </div>
+
+            <div v-if="testResults[feed.id]" class="rounded-lg border p-2.5 text-[11px] leading-relaxed"
+                 :class="testResults[feed.id].ok ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/5 dark:text-emerald-200' : 'border-red-200 bg-red-50/60 text-red-700 dark:border-red-500/30 dark:bg-red-500/5 dark:text-red-300'">
+              <p class="font-medium">{{ testResults[feed.id].ok ? $t('status.diagnostics.testOk') : $t('status.diagnostics.testFailed') }}</p>
+              <p v-if="testResults[feed.id].status_code">{{ $t('status.diagnostics.testStatus', { status: testResults[feed.id].status_code, duration: testResults[feed.id].duration_ms }) }}</p>
+              <p v-if="testResults[feed.id].title">{{ testResults[feed.id].title }} ({{ $t('status.diagnostics.itemCount', { count: testResults[feed.id].item_count || 0 }) }})</p>
+              <p v-if="testResults[feed.id].error" class="break-all">{{ testResults[feed.id].error }}</p>
+              <RedirectChain v-if="testResults[feed.id].redirect_chain?.length" :chain="testResults[feed.id].redirect_chain" />
+            </div>
+
+            <div v-if="diagnosticsLoading === feed.id" class="flex items-center gap-2 text-xs text-gray-400">
+              <i class="ph ph-spinner animate-spin"></i>{{ $t('status.diagnostics.loading') }}
+            </div>
+            <div v-else-if="diagnostics[feed.id]" class="space-y-2">
+              <div v-if="diagnostics[feed.id].latest_redirect_chain?.length" class="text-[11px] text-gray-500 dark:text-neutral-400">
+                <p class="mb-1 font-medium text-gray-600 dark:text-neutral-300">{{ $t('status.diagnostics.redirectChain') }}</p>
+                <RedirectChain :chain="diagnostics[feed.id].latest_redirect_chain" />
+              </div>
+              <div>
+                <p class="mb-1 text-[11px] font-medium text-gray-600 dark:text-neutral-300">{{ $t('status.diagnostics.history') }}</p>
+                <div v-if="(diagnostics[feed.id].history || []).length === 0" class="text-[11px] text-gray-400 dark:text-neutral-500">{{ $t('status.diagnostics.noHistory') }}</div>
+                <div v-else class="max-h-48 space-y-1 overflow-y-auto">
+                  <div v-for="item in diagnostics[feed.id].history" :key="item.id"
+                       class="rounded-lg border border-gray-200/70 bg-gray-50/60 px-2 py-1.5 text-[11px] dark:border-neutral-800 dark:bg-neutral-950/40">
+                    <div class="flex flex-wrap items-center justify-between gap-1">
+                      <span class="flex items-center gap-1.5 font-medium text-gray-700 dark:text-neutral-200">
+                        <span :class="['h-1.5 w-1.5 rounded-full', item.success ? 'bg-emerald-500' : 'bg-red-500']"></span>
+                        {{ item.status_code ? `HTTP ${item.status_code}` : $t('status.diagnostics.noStatus') }}
+                        <span v-if="item.not_modified" class="text-gray-400">(304)</span>
+                      </span>
+                      <span class="text-gray-400 dark:text-neutral-500">{{ formatDateTime(item.attempted_at) }} · {{ formatDuration(item.duration_ms) }}</span>
+                    </div>
+                    <p v-if="item.final_url" class="mt-0.5 truncate font-mono text-[10px] text-gray-400 dark:text-neutral-500" :title="item.final_url">{{ item.final_url }}</p>
+                    <p v-if="item.error" class="mt-0.5 break-words text-red-500 dark:text-red-300">{{ item.error }}</p>
+                    <RedirectChain v-if="item.redirect_chain?.length" :chain="item.redirect_chain" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200/70 pt-3 dark:border-neutral-800">
             <button type="button" :class="secondaryButton" @click="emit('refresh-feed', feed.id)"><i class="ph ph-arrows-clockwise"></i>{{ $t('status.refreshFeed') }}</button>
+            <button type="button" :class="secondaryButton" @click="toggleDetails(feed)"><i class="ph ph-stethoscope"></i>{{ expanded.has(feed.id) ? $t('status.diagnostics.hide') : $t('status.diagnostics.show') }}</button>
             <button type="button" :class="secondaryButton" @click="emit('edit', feed)"><i class="ph ph-pencil-simple"></i>{{ $t('common.edit') }}</button>
             <button type="button" :class="[dangerButton, 'ml-auto']" @click="emit('delete', feed)"><i class="ph ph-trash"></i>{{ $t('common.delete') }}</button>
           </div>
@@ -154,6 +259,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
+import RedirectChain from './RedirectChain.vue'
 import { relativeTime, formatDuration, formatDateTime } from '../utils/format'
 import { t } from '../i18n'
 
@@ -163,11 +269,70 @@ const props = defineProps({
   refreshing: { type: Boolean, default: false },
   cleaning: { type: Boolean, default: false },
   data: { type: Object, default: null },
+  job: { type: Object, default: null },
+  diagnostics: { type: Object, default: () => ({}) },
+  diagnosticsLoading: { type: Number, default: 0 },
+  testResults: { type: Object, default: () => ({}) },
+  testingId: { type: Number, default: 0 },
+  reprobingId: { type: Number, default: 0 },
+  resettingId: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['close', 'refresh-all', 'refresh-feed', 'apply-suggest', 'edit', 'delete', 'cleanup', 'open-settings'])
+const emit = defineEmits(['close', 'refresh-all', 'refresh-feed', 'apply-suggest', 'edit', 'delete', 'cleanup', 'open-settings', 'load-diagnostics', 'test-feed', 'reprobe-feed', 'reset-failures', 'retry-job'])
 
 const filter = ref('all')
+const expanded = ref(new Set())
+
+const toggleDetails = feed => {
+  const next = new Set(expanded.value)
+  if (next.has(feed.id)) next.delete(feed.id)
+  else {
+    next.add(feed.id)
+    emit('load-diagnostics', feed.id)
+  }
+  expanded.value = next
+}
+
+const jobProgress = computed(() => {
+  const job = props.job
+  if (!job || !job.total) return 0
+  return Math.min(100, Math.round((job.completed / job.total) * 100))
+})
+
+const jobStatusClass = status => {
+  const base = 'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium'
+  if (status === 'running') return `${base} bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300`
+  if (status === 'completed') return `${base} bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300`
+  if (status === 'failed') return `${base} bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-300`
+  return `${base} bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300`
+}
+
+const jobFeedDot = status => ({
+  succeeded: 'bg-emerald-500',
+  failed: 'bg-red-500',
+  running: 'bg-brand-500 animate-pulse',
+  skipped: 'bg-gray-300 dark:bg-neutral-600',
+})[status] || 'bg-gray-300 dark:bg-neutral-600'
+
+const jobStatusLabel = status => ({
+  running: t('status.job.status.running'),
+  completed: t('status.job.status.completed'),
+  partial: t('status.job.status.partial'),
+  failed: t('status.job.status.failed'),
+}[status] || status)
+
+const jobReasonLabel = reason => ({
+  paused: t('status.job.reason.paused'),
+  backoff: t('status.job.reason.backoff'),
+  not_due: t('status.job.reason.not_due'),
+  canceled: t('status.job.reason.canceled'),
+}[reason] || t('status.job.reason.not_due'))
+
+const jobFeedStatusLabel = status => ({
+  pending: t('status.job.feed.pending'),
+  running: t('status.job.feed.running'),
+  skipped: t('status.job.feed.skipped'),
+}[status] || status)
 
 const retentionScopePrefix = computed(() =>
   props.data?.summary?.retention_scope === 'all' ? t('status.retention.allPrefix') : t('status.retention.readPrefix')

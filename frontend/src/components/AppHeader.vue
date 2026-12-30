@@ -19,12 +19,16 @@
         <button class="hbtn" :title="$t('header.settings')" :aria-label="$t('header.settings')" @click="emit('open-settings')">
           <i class="ph ph-gear text-xl"></i>
         </button>
+        <button class="hbtn" :title="$t('header.shortcuts')" :aria-label="$t('header.shortcuts')" @click="emit('open-help')">
+          <i class="ph ph-question text-xl"></i>
+        </button>
         <button class="hbtn" :title="$t('header.fetchStatus')" :aria-label="$t('header.fetchStatus')" @click="emit('open-status')">
           <i class="ph ph-activity text-xl"></i>
         </button>
-        <button class="hbtn" :disabled="refreshing" :title="$t('header.refreshAll')" :aria-label="$t('header.refreshAll')" @click="emit('refresh')">
+        <button class="hbtn" :disabled="refreshing" :title="refreshProgress ? $t('header.refreshProgress', { progress: refreshProgress }) : $t('header.refreshAll')" :aria-label="$t('header.refreshAll')" @click="emit('refresh')">
           <i :class="['ph ph-arrows-clockwise text-xl', refreshing ? 'animate-spin' : '']"></i>
         </button>
+        <span v-if="refreshProgress" class="hidden text-[11px] font-medium text-brand-600 dark:text-brand-300 sm:inline">{{ refreshProgress }}</span>
         <button class="hbtn hover:text-red-600" :title="$t('header.logout')" :aria-label="$t('header.logout')" @click="emit('logout')">
           <i class="ph ph-sign-out text-xl"></i>
         </button>
@@ -35,7 +39,7 @@
     <div class="px-3 pt-1 pb-2 md:px-4 flex items-center gap-2 overflow-x-auto md:flex-wrap md:overflow-visible">
       <div class="relative w-44 sm:w-56 md:w-auto md:flex-1 shrink-0">
         <i class="ph ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-gray-400"></i>
-        <input ref="searchInput" :value="keyword" type="search" :placeholder="$t('header.searchPlaceholder')" :aria-label="$t('header.searchPlaceholder')"
+        <input ref="searchInput" :value="keyword" type="search" :placeholder="$t('header.searchPlaceholder')" :aria-label="$t('header.searchPlaceholder')" :title="$t('header.searchSyntaxHint')"
                class="w-full h-8 pl-8 pr-8 text-sm rounded-md border border-gray-300 dark:border-neutral-700
                       bg-white dark:bg-neutral-950 text-gray-800 dark:text-neutral-100 placeholder-gray-400
                       focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -104,6 +108,17 @@
         <i class="ph ph-check-square-offset"></i>
         <span class="hidden sm:inline">{{ $t('header.markAllRead') }}</span>
       </button>
+
+      <button :class="['shrink-0 h-8 text-xs px-2 rounded-md border transition flex items-center justify-center gap-1 whitespace-nowrap',
+                       articleSelectMode
+                         ? 'border-brand-400 bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-300'
+                         : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800']"
+              :title="articleSelectMode ? $t('header.exitBatchArticles') : $t('header.batchArticles')"
+              :aria-label="articleSelectMode ? $t('header.exitBatchArticles') : $t('header.batchArticles')"
+              :aria-pressed="articleSelectMode" @click="emit('toggle-article-select')">
+        <i :class="articleSelectMode ? 'ph ph-check-square' : 'ph ph-square'"></i>
+        <span class="hidden sm:inline">{{ $t('header.batchArticles') }}</span>
+      </button>
     </div>
   </header>
 </template>
@@ -125,6 +140,8 @@ defineProps({
   viewMode: { type: String, default: 'card' },
   grouped: { type: Boolean, default: false },
   refreshing: { type: Boolean, default: false },
+  refreshProgress: { type: String, default: '' },
+  articleSelectMode: { type: Boolean, default: false },
   resultInfo: { type: String, default: '' },
 })
 
@@ -132,6 +149,7 @@ const emit = defineEmits([
   'update:keyword', 'set-filter', 'set-sort', 'set-range', 'set-view',
   'toggle-starred', 'toggle-grouped', 'toggle-sidebar',
   'refresh', 'mark-all-read', 'logout', 'open-status', 'open-settings',
+  'open-help', 'toggle-article-select',
 ])
 
 const { themeLabel, themeIcon, cycleTheme } = useTheme()
