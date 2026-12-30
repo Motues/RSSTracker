@@ -33,6 +33,15 @@ type Feed struct {
 	LastError string `json:"last_error"`
 	// LastDurationMs 最近一次抓取耗时（毫秒）
 	LastDurationMs int64 `json:"last_duration_ms"`
+	// LastFetchAttempt 最近一次开始抓取的时间（无论成功失败），用于诊断面板展示
+	LastFetchAttempt time.Time `json:"last_fetch_attempt"`
+	// NextFetchAt 失败退避后的最早下次抓取时间（零值表示无限制）
+	NextFetchAt time.Time `json:"next_fetch_at"`
+	// FinalURL 跟随重定向后的最终地址（用于诊断，不改变用户配置的 URL）
+	FinalURL string `json:"final_url"`
+	// ETag / LastModified 服务端缓存验证信息，用于条件请求（304 时减少下载解析）
+	ETag         string `gorm:"column:etag" json:"-"`
+	LastModified string `gorm:"column:last_modified" json:"-"`
 
 	SuggestedURL string `json:"suggested_url"`
 

@@ -2,10 +2,10 @@ package database
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"rss-tracker-backend/config"
+	"rss-tracker-backend/utils"
 	"strings"
 	"time"
 
@@ -27,8 +27,20 @@ func InitDB(cfg *config.Config) {
 
 	// 结构迁移（含 articles 表索引重建）
 	if err := Migrate(DB, cfg.DBPath); err != nil {
-		log.Fatalf("Failed to migrate database: %v", err)
+		utils.Fatalf("Failed to migrate database: %v", err)
 	}
+}
+
+// Close 关闭数据库连接（优雅退出时调用）。
+func Close() error {
+	if DB == nil {
+		return nil
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
 }
 
 // openDB 打开数据库并配置连接池与 PRAGMA。
@@ -41,12 +53,12 @@ func openDB(dbPath string) *gorm.DB {
 	})
 	if err != nil {
 		// DSN 参数不被支持时回退到最简形式，保证服务仍能启动
-		log.Printf("Warning: 带 PRAGMA 的数据库连接失败(%v)，回退到默认连接", err)
+		utils.Warnf("带 PRAGMA 的数据库连接失败(%v)，回退到默认连接", err)
 		db, err = gorm.Open(sqlite.Open(dbPath), &gorm.Config{
 			Logger: logger.Default.LogMode(logger.Warn),
 		})
 		if err != nil {
-			log.Fatalf("Failed to connect to database: %v", err)
+			utils.Fatalf("Failed to connect to database: %v", err)
 		}
 	}
 
@@ -58,7 +70,7 @@ func openDB(dbPath string) *gorm.DB {
 
 	// 兜底：即便 DSN 参数未生效也尽量让当前连接可用
 	if err := db.Exec("PRAGMA busy_timeout = 10000").Error; err != nil {
-		log.Printf("Warning: 设置 busy_timeout 失败: %v", err)
+		utils.Warnf("设置 busy_timeout 失败: %v", err)
 	}
 
 	return db
@@ -68,11 +80,11 @@ func openDB(dbPath string) *gorm.DB {
 // 顺序很重要：先处理历史遗留的 articles 全局 guid 唯一索引，再走 AutoMigrate。
 func Migrate(db *gorm.DB, dbPath string) error {
 	if hasLegacyGUIDIndex(db) {
-		log.Println("[Migrate] 检测到 articles.guid 全局唯一索引，开始重建为 (feed_id, guid) 复合唯一索引")
+		utils.Infof("[Migrate] 检测到 articles.guid 全局唯一索引，开始重建为 (feed_id, guid) 复合唯一索引")
 		if backup, err := backupDatabase(db, dbPath); err != nil {
-			log.Printf("[Migrate] 备份数据库失败: %v（继续执行迁移）", err)
+			utils.Warnf("[Migrate] 备份数据库失败: %v（继续执行迁移）", err)
 		} else {
-			log.Printf("[Migrate] 已备份数据库到 %s", backup)
+			utils.Infof("[Migrate] 已备份数据库到 %s", backup)
 		}
 		if err := rebuildArticleTable(db); err != nil {
 			return fmt.Errorf("重建 articles 表失败: %w", err)
@@ -83,6 +95,16 @@ func Migrate(db *gorm.DB, dbPath string) error {
 		return err
 	}
 
+	// 时间语义统一为 UTC（先备份再改历史数据）
+	if err := migrateTimesToUTC(db, dbPath); err != nil {
+		return err
+	}
+
+	// 复合索引走手写迁移，避免依赖 AutoMigrate 的索引推断
+	if err := ensureIndexes(db); err != nil {
+		return err
+	}
+
 	// 清洗历史数据：把空的 last_error 归一化，避免前端展示异常
 	db.Exec("UPDATE feeds SET last_error = '' WHERE last_error IS NULL")
 
@@ -90,7 +112,140 @@ func Migrate(db *gorm.DB, dbPath string) error {
 	// 避免升级后第一次抓取把新文章误标为已读
 	db.Exec("UPDATE feeds SET has_synced = 1 WHERE has_synced = 0 AND (last_fetch > ? OR id IN (SELECT feed_id FROM articles))", time.Time{})
 
-	log.Println("[Migrate] 数据库结构迁移完成")
+	utils.Infof("[Migrate] 数据库结构迁移完成")
+	return nil
+}
+
+// timeColumn 需要统一为 UTC 的时间列。
+type timeColumn struct {
+	table  string
+	column string
+}
+
+// migrateTimesToUTC 把历史数据中带非 UTC 时区偏移的时间统一转成 UTC 文本，
+// 这样排序、游标、范围查询和清理都可以用同一套 UTC 文本比较。
+func migrateTimesToUTC(db *gorm.DB, dbPath string) error {
+	columns := []timeColumn{
+		{"articles", "pub_date"},
+		{"article_tombstones", "removed_at"},
+		{"feeds", "last_fetch"},
+		{"feeds", "last_fetch_attempt"},
+		{"feeds", "next_fetch_at"},
+	}
+
+	needs := false
+	for _, tc := range columns {
+		var count int64
+		query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s IS NOT NULL AND CAST(%s AS TEXT) NOT LIKE '%%+00:00'", tc.table, tc.column, tc.column)
+		if err := db.Raw(query).Scan(&count).Error; err == nil && count > 0 {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return nil
+	}
+
+	utils.Infof("[Migrate] 检测到非 UTC 时间数据，开始统一转换为 UTC")
+	if backup, err := backupDatabase(db, dbPath); err != nil {
+		utils.Warnf("[Migrate] 备份数据库失败: %v（继续执行迁移）", err)
+	} else {
+		utils.Infof("[Migrate] 已备份数据库到 %s", backup)
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, tc := range columns {
+			if !tx.Migrator().HasTable(tc.table) {
+				continue
+			}
+			rows, err := tx.Raw(fmt.Sprintf("SELECT id, CAST(%s AS TEXT) FROM %s", tc.column, tc.table)).Rows()
+			if err != nil {
+				return err
+			}
+			type timeRow struct {
+				id  uint
+				raw string
+			}
+			var items []timeRow
+			for rows.Next() {
+				var item timeRow
+				var raw *string
+				if err := rows.Scan(&item.id, &raw); err != nil {
+					rows.Close()
+					return err
+				}
+				if raw != nil {
+					item.raw = *raw
+				}
+				items = append(items, item)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+
+			updated := 0
+			for _, item := range items {
+				if item.raw == "" {
+					continue
+				}
+				parsed, ok := parseStoredTime(item.raw)
+				if !ok {
+					utils.Warnf("[Migrate] 无法解析 %s.%s 的时间 %q，跳过", tc.table, tc.column, item.raw)
+					continue
+				}
+				if _, offset := parsed.Zone(); offset == 0 && parsed.Location() == time.UTC {
+					continue
+				}
+				if err := tx.Exec(fmt.Sprintf("UPDATE %s SET %s = ? WHERE id = ?", tc.table, tc.column), parsed.UTC(), item.id).Error; err != nil {
+					return err
+				}
+				updated++
+			}
+			if updated > 0 {
+				utils.Infof("[Migrate] 已把 %s.%s 的 %d 行转换为 UTC", tc.table, tc.column, updated)
+			}
+		}
+		return nil
+	})
+}
+
+// parseStoredTime 解析 SQLite 驱动支持的时间文本格式。
+func parseStoredTime(value string) (time.Time, bool) {
+	layouts := []string{
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02T15:04:05.999999999-07:00",
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02T15:04",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// ensureIndexes 创建高频查询需要的复合索引。
+func ensureIndexes(db *gorm.DB) error {
+	statements := []string{
+		"CREATE INDEX IF NOT EXISTS idx_articles_pubdate_id ON articles(pub_date, id)",
+		"CREATE INDEX IF NOT EXISTS idx_articles_read_pubdate_id ON articles(is_read, pub_date, id)",
+		"CREATE INDEX IF NOT EXISTS idx_articles_feed_read_pubdate_id ON articles(feed_id, is_read, pub_date, id)",
+		"CREATE INDEX IF NOT EXISTS idx_articles_starred_pubdate_id ON articles(is_starred, pub_date, id)",
+		"CREATE INDEX IF NOT EXISTS idx_feeds_folder_sort ON feeds(folder_id, sort_order)",
+	}
+	for _, stmt := range statements {
+		if err := db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("创建索引失败(%s): %w", stmt, err)
+		}
+	}
 	return nil
 }
 
@@ -102,7 +257,7 @@ func hasLegacyGUIDIndex(db *gorm.DB) bool {
 
 	rows, err := db.Raw("PRAGMA index_list('articles')").Rows()
 	if err != nil {
-		log.Printf("[Migrate] 读取索引列表失败: %v", err)
+		utils.Warnf("[Migrate] 读取索引列表失败: %v", err)
 		return false
 	}
 	defer rows.Close()
@@ -194,7 +349,7 @@ func rebuildArticleTable(db *gorm.DB) error {
 
 	legacyCols := tableColumns(db, legacy)
 	if len(legacyCols) == 0 {
-		log.Printf("[Migrate] 旧表 %s 无可用列，跳过数据复制", legacy)
+		utils.Warnf("[Migrate] 旧表 %s 无可用列，跳过数据复制", legacy)
 		return db.Exec("DROP TABLE IF EXISTS " + legacy).Error
 	}
 
@@ -208,7 +363,7 @@ func rebuildArticleTable(db *gorm.DB) error {
 
 	var count int64
 	db.Model(&Article{}).Count(&count)
-	log.Printf("[Migrate] articles 表重建完成，共迁移 %d 篇文章", count)
+	utils.Infof("[Migrate] articles 表重建完成，共迁移 %d 篇文章", count)
 	return nil
 }
 
@@ -242,7 +397,7 @@ func dropTableIndexes(db *gorm.DB, table string) error {
 		if err := db.Exec("DROP INDEX IF EXISTS " + quoted).Error; err != nil {
 			return fmt.Errorf("删除旧索引 %s 失败: %w", name, err)
 		}
-		log.Printf("[Migrate] 已删除旧表索引 %s（新表会重建）", name)
+		utils.Infof("[Migrate] 已删除旧表索引 %s（新表会重建）", name)
 	}
 	return nil
 }
@@ -251,7 +406,7 @@ func dropTableIndexes(db *gorm.DB, table string) error {
 func tableColumns(db *gorm.DB, table string) []string {
 	rows, err := db.Raw(fmt.Sprintf("PRAGMA table_info('%s')", strings.ReplaceAll(table, "'", "''"))).Rows()
 	if err != nil {
-		log.Printf("[Migrate] 读取 %s 列信息失败: %v", table, err)
+		utils.Warnf("[Migrate] 读取 %s 列信息失败: %v", table, err)
 		return nil
 	}
 	defer rows.Close()
