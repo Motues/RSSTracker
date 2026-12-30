@@ -91,13 +91,19 @@ func Migrate(db *gorm.DB, dbPath string) error {
 		}
 	}
 
-	if err := db.AutoMigrate(&Folder{}, &Feed{}, &Article{}, &ArticleTombstone{}, &Setting{}); err != nil {
+	if err := db.AutoMigrate(&Folder{}, &Feed{}, &Article{}, &ArticleTombstone{}, &Setting{},
+		&Rule{}, &FeedFetchHistory{}, &SavedFilter{}, &APIToken{}); err != nil {
 		return err
 	}
 
 	// 时间语义统一为 UTC（先备份再改历史数据）
 	if err := migrateTimesToUTC(db, dbPath); err != nil {
 		return err
+	}
+
+	// FTS5 全文索引（trigram；不可用时自动回退 LIKE，不阻塞启动）
+	if err := SetupFTS(db); err != nil {
+		utils.Warnf("[Migrate] 初始化 FTS5 索引失败（将回退 LIKE 搜索）: %v", err)
 	}
 
 	// 复合索引走手写迁移，避免依赖 AutoMigrate 的索引推断
@@ -239,6 +245,7 @@ func ensureIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_articles_read_pubdate_id ON articles(is_read, pub_date, id)",
 		"CREATE INDEX IF NOT EXISTS idx_articles_feed_read_pubdate_id ON articles(feed_id, is_read, pub_date, id)",
 		"CREATE INDEX IF NOT EXISTS idx_articles_starred_pubdate_id ON articles(is_starred, pub_date, id)",
+		"CREATE INDEX IF NOT EXISTS idx_articles_ignored_pubdate_id ON articles(is_ignored, pub_date, id)",
 		"CREATE INDEX IF NOT EXISTS idx_feeds_folder_sort ON feeds(folder_id, sort_order)",
 	}
 	for _, stmt := range statements {
@@ -314,7 +321,8 @@ func indexColumns(db *gorm.DB, indexName string) ([]string, error) {
 }
 
 // articleColumns 目标表的列顺序，用于迁移时按交集复制数据
-var articleColumns = []string{"id", "feed_id", "guid", "title", "link", "pub_date", "description", "is_read", "is_starred"}
+var articleColumns = []string{"id", "feed_id", "guid", "title", "link", "pub_date", "description", "is_read", "is_starred",
+	"author", "is_ignored", "highlight_label", "highlight_color", "ignored_rule_id", "highlight_rule_id"}
 
 // rebuildArticleTable 把 articles 重命名为旧表 → AutoMigrate 建新表 → 复制数据 → 删除旧表
 func rebuildArticleTable(db *gorm.DB) error {
@@ -459,7 +467,23 @@ func copyArticles(db *gorm.DB, from string, fromCols []string) error {
 
 // backupDatabase 在结构变更前做一次全库备份，使用 VACUUM INTO，失败时回退为文件拷贝
 func backupDatabase(db *gorm.DB, dbPath string) (string, error) {
-	backup := fmt.Sprintf("%s.bak-%s", dbPath, time.Now().Format("20060102-150405"))
+	return BackupDatabase(db, dbPath, "bak")
+}
+
+// BackupDatabase 使用 VACUUM INTO 生成一份全库快照（失败时回退为文件拷贝）。
+// tag 用于区分备份类型（如 bak、bak-restore），行为 rss.db.<tag>-<时间戳>。
+func BackupDatabase(db *gorm.DB, dbPath, tag string) (string, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return "", fmt.Errorf("数据库路径为空")
+	}
+	if strings.TrimSpace(tag) == "" {
+		tag = "bak"
+	}
+	base := fmt.Sprintf("%s.%s-%s", dbPath, tag, time.Now().Format("20060102-150405"))
+	backup := base
+	if _, err := os.Stat(backup); err == nil {
+		backup = fmt.Sprintf("%s-%d", base, time.Now().UnixNano())
+	}
 
 	if err := db.Exec(fmt.Sprintf("VACUUM INTO '%s'", strings.ReplaceAll(backup, "'", "''"))).Error; err == nil {
 		return backup, nil

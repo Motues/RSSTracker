@@ -49,6 +49,19 @@ type Feed struct {
 	// 用它判断「首次同步」比「文章数为 0」更可靠：文章被清理干净后不会再次被当成首次同步。
 	HasSynced bool `gorm:"default:false" json:"has_synced"`
 
+	// FetchPaused 是否暂停抓取（用户暂停或因连续失败自动暂停）
+	FetchPaused bool `gorm:"default:false" json:"fetch_paused"`
+	// AutoDisabled 是否因连续失败达到阈值被自动暂停
+	AutoDisabled bool `gorm:"default:false" json:"auto_disabled"`
+	// FetchInterval 单订阅抓取间隔覆盖；空字符串表示继承全局设置
+	FetchInterval string `json:"fetch_interval"`
+	// FetchPriority 抓取优先级：1 高 / 0 普通 / -1 低
+	FetchPriority int `gorm:"default:0" json:"fetch_priority"`
+	// RetentionDays 单订阅保留天数覆盖：nil 表示继承全局，0 表示永不自动清理
+	RetentionDays *int `json:"retention_days"`
+	// AutoDisableAfterFailures 连续失败达到该次数后自动暂停抓取；0 表示不自动暂停
+	AutoDisableAfterFailures int `gorm:"default:0" json:"auto_disable_after_failures"`
+
 	// DisplayTitle 非持久化字段，返回给前端时填充（自定义标题优先）
 	DisplayTitle string `gorm:"-" json:"display_title"`
 }
@@ -75,6 +88,16 @@ type Article struct {
 	Description string    `json:"description"`
 	IsRead      bool      `gorm:"default:false;index" json:"is_read"`
 	IsStarred   bool      `gorm:"default:false;index" json:"is_starred"`
+	// Author 作者名（多个作者以逗号分隔），用于作者规则匹配与展示
+	Author string `json:"author"`
+	// IsIgnored 被规则忽略隐藏的文章：仍入库，但默认列表/搜索/计数不显示
+	IsIgnored bool `gorm:"default:false;index" json:"is_ignored"`
+	// HighlightLabel / HighlightColor 规则命中的高亮标签
+	HighlightLabel string `json:"highlight_label"`
+	HighlightColor string `json:"highlight_color"`
+	// IgnoredRuleID / HighlightRuleID 记录规则来源，删除规则时可撤销对应效果
+	IgnoredRuleID   *uint `gorm:"index" json:"ignored_rule_id"`
+	HighlightRuleID *uint `gorm:"index" json:"highlight_rule_id"`
 }
 
 // ArticleTombstone 记录被清理掉的文章（feed_id + guid）。
@@ -92,4 +115,57 @@ type ArticleTombstone struct {
 type Setting struct {
 	Name  string `gorm:"primaryKey" json:"name"`
 	Value string `json:"value"`
+}
+
+// Rule 自动处理规则：按订阅源 / 关键词 / 作者匹配文章并执行动作
+type Rule struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	Name           string    `gorm:"not null" json:"name"`
+	Enabled        bool      `gorm:"default:true" json:"enabled"`
+	FeedID         *uint     `gorm:"index" json:"feed_id"`
+	Keyword        string    `json:"keyword"`
+	Author         string    `json:"author"`
+	MarkRead       bool      `gorm:"default:false" json:"mark_read"`
+	Star           bool      `gorm:"default:false" json:"star"`
+	Ignore         bool      `gorm:"default:false" json:"ignore"`
+	HighlightLabel string    `json:"highlight_label"`
+	HighlightColor string    `json:"highlight_color"`
+	SortOrder      int       `gorm:"default:0" json:"sort_order"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// FeedFetchHistory 每次订阅抓取的结果历史，用于诊断面板展示 HTTP 状态与重定向链路
+type FeedFetchHistory struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	FeedID        uint      `gorm:"index" json:"feed_id"`
+	AttemptedAt   time.Time `gorm:"index" json:"attempted_at"`
+	StatusCode    int       `json:"status_code"`
+	FinalURL      string    `json:"final_url"`
+	RedirectChain string    `gorm:"type:text" json:"-"`
+	DurationMs    int64     `json:"duration_ms"`
+	NotModified   bool      `json:"not_modified"`
+	Success       bool      `json:"success"`
+	Error         string    `gorm:"type:text" json:"error"`
+}
+
+// SavedFilter 保存的筛选条件（智能列表）
+type SavedFilter struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Name      string    `gorm:"not null" json:"name"`
+	Params    string    `gorm:"type:text;not null" json:"-"`
+	SortOrder int       `gorm:"default:0" json:"sort_order"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// APIToken 自动化接口令牌（只读 read / 可刷新 refresh），仅保存 SHA-256 哈希
+type APIToken struct {
+	ID         uint       `gorm:"primaryKey" json:"id"`
+	Name       string     `gorm:"not null" json:"name"`
+	TokenHash  string     `gorm:"uniqueIndex;not null" json:"-"`
+	Prefix     string     `json:"prefix"`
+	Scope      string     `gorm:"not null" json:"scope"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
 }
