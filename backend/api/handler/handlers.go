@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"log"
 	"net/http"
 	"rss-tracker-backend/api/middleware"
 	"rss-tracker-backend/config"
@@ -12,6 +11,7 @@ import (
 	"rss-tracker-backend/utils"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -32,6 +32,11 @@ type Handler struct {
 	Settings *settings.Store
 	// Scheduler 修改抓取间隔后立即重排定时任务，可为 nil
 	Scheduler IntervalScheduler
+	// Version / Commit 构建时注入的版本信息，用于设置与健康检查展示
+	Version string
+	Commit  string
+	// StartedAt 进程启动时间，用于健康检查返回运行时长
+	StartedAt time.Time
 }
 
 // currentSettings 读取当前设置；Setting 未初始化时回退到环境变量配置
@@ -75,7 +80,7 @@ func (h *Handler) Login(c *gin.Context) {
 		if h.Limiter != nil {
 			h.Limiter.Fail(ip)
 		}
-		log.Printf("[Login Error] 登录失败 IP=%s 用户=%s", ip, json.Username)
+		utils.Warnf("[Login Error] 登录失败 IP=%s 用户=%s", ip, json.Username)
 
 		message := "Invalid username or password"
 		key := "api.login.invalidCredentials"
@@ -98,9 +103,13 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	token, err := utils.GenerateToken(json.Username, h.Config.JWTSecret)
+	tokenVersion := 0
+	if h.Account != nil {
+		tokenVersion = h.Account.TokenVersion()
+	}
+	token, err := utils.GenerateToken(json.Username, h.Config.JWTSecret, tokenVersion)
 	if err != nil {
-		log.Printf("[Login Error] Token generation failed: %v", err)
+		utils.Errorf("[Login Error] Token generation failed: %v", err)
 		fail(c, http.StatusInternalServerError, "Internal error", "api.errors.internal", nil)
 		return
 	}
@@ -109,7 +118,7 @@ func (h *Handler) Login(c *gin.Context) {
 		h.Limiter.Reset(ip)
 	}
 	usingDefault := json.Username == config.DefaultUsername && json.Password == config.DefaultPassword
-	log.Printf("[Login Success] User: %s", json.Username)
+	utils.Infof("[Login Success] User: %s", json.Username)
 	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":                      200,
 		"message":                   "Login successfully",

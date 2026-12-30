@@ -1,10 +1,10 @@
 package handler
 
 import (
-	"log"
 	"net/http"
 
 	"rss-tracker-backend/internal/apperr"
+	"rss-tracker-backend/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -45,19 +45,44 @@ func (h *Handler) UpdateAccount(c *gin.Context) {
 		status := http.StatusBadRequest
 		if key, _, ok := apperr.Details(err); ok && (key == "api.errors.saveAccountFailed" || key == "api.errors.accountUnavailable") {
 			status = http.StatusInternalServerError
-			log.Printf("[Account] 保存账号失败: %v", err)
+			utils.Errorf("[Account] 保存账号失败: %v", err)
 		}
 		failErr(c, status, err.Error(), "api.errors.saveAccountFailed", err)
 		return
 	}
 
-	log.Printf("[Account] 账号已更新，当前用户=%s", username)
+	// 凭据变更后旧 Token 失效；给当前会话签发一个新 Token，避免用户立即被登出
+	token, tokenErr := utils.GenerateToken(username, h.Config.JWTSecret, h.Account.TokenVersion())
+	if tokenErr != nil {
+		utils.Errorf("[Account] 生成新 Token 失败: %v", tokenErr)
+	}
+	data := gin.H{
+		"username":                  username,
+		"using_default_credentials": usingDefault,
+	}
+	if tokenErr == nil {
+		data["token"] = token
+	}
+
+	utils.Infof("[Account] 账号已更新，当前用户=%s", username)
 	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": "账号已更新",
-		"data": gin.H{
-			"username":                  username,
-			"using_default_credentials": usingDefault,
-		},
+		"data":    data,
 	}, "api.account.updated", nil))
+}
+
+// LogoutAll 递增会话版本号，使所有已签发的 Token（含当前设备）立即失效。
+func (h *Handler) LogoutAll(c *gin.Context) {
+	if h.Account == nil {
+		fail(c, http.StatusInternalServerError, "账号存储不可用", "api.errors.accountUnavailable", nil)
+		return
+	}
+	if err := h.Account.InvalidateTokens(); err != nil {
+		utils.Errorf("[Account] 退出所有设备失败: %v", err)
+		failErr(c, http.StatusInternalServerError, err.Error(), "api.errors.saveAccountFailed", err)
+		return
+	}
+	utils.Infof("[Account] 已退出所有设备（会话版本已递增）")
+	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "已退出所有设备"}, "api.account.loggedOutAll", nil))
 }

@@ -8,7 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
-	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -16,6 +16,7 @@ import (
 	"rss-tracker-backend/config"
 	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/utils"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -25,6 +26,7 @@ import (
 const (
 	keyUsername     = "account_username"
 	keyPasswordHash = "account_password_hash"
+	keyTokenVersion = "account_token_version"
 
 	MinPasswordLength = 8
 	MaxPasswordLength = 128
@@ -38,6 +40,8 @@ type Store struct {
 	mu           sync.RWMutex
 	username     string
 	passwordHash string
+	// tokenVersion 会话版本号：随 JWT 下发，改密码/退出所有设备时递增。
+	tokenVersion int
 	// usingDefault 表示当前用户名和密码仍是出厂默认值（admin / password）
 	usingDefault bool
 }
@@ -55,7 +59,7 @@ func NewStore(db *gorm.DB, cfg *config.Config) (*Store, error) {
 		}
 	}
 
-	storedUsername, storedHash := loadStoredCredentials(db)
+	storedUsername, storedHash, tokenVersion := loadStoredCredentials(db)
 	if storedUsername != "" {
 		username = storedUsername
 	}
@@ -73,31 +77,37 @@ func NewStore(db *gorm.DB, cfg *config.Config) (*Store, error) {
 		db:           db,
 		username:     username,
 		passwordHash: hash,
+		tokenVersion: tokenVersion,
 		usingDefault: username == config.DefaultUsername && verifyPassword(hash, config.DefaultPassword),
 	}, nil
 }
 
 // loadStoredCredentials 读取账号设置；读取失败时回退，不阻塞启动。
-func loadStoredCredentials(db *gorm.DB) (string, string) {
+func loadStoredCredentials(db *gorm.DB) (string, string, int) {
 	if db == nil {
-		return "", ""
+		return "", "", 0
 	}
 	var rows []database.Setting
-	if err := db.Where("name IN ?", []string{keyUsername, keyPasswordHash}).Find(&rows).Error; err != nil {
-		log.Printf("[Account] 读取账号设置失败，回退到环境变量默认值: %v", err)
-		return "", ""
+	if err := db.Where("name IN ?", []string{keyUsername, keyPasswordHash, keyTokenVersion}).Find(&rows).Error; err != nil {
+		utils.Warnf("[Account] 读取账号设置失败，回退到环境变量默认值: %v", err)
+		return "", "", 0
 	}
 
 	var username, hash string
+	version := 0
 	for _, row := range rows {
 		switch row.Name {
 		case keyUsername:
 			username = row.Value
 		case keyPasswordHash:
 			hash = row.Value
+		case keyTokenVersion:
+			if parsed, err := strconv.Atoi(strings.TrimSpace(row.Value)); err == nil && parsed >= 0 {
+				version = parsed
+			}
 		}
 	}
-	return strings.TrimSpace(username), strings.TrimSpace(hash)
+	return strings.TrimSpace(username), strings.TrimSpace(hash), version
 }
 
 // Username 返回当前用户名。
@@ -112,6 +122,32 @@ func (s *Store) UsingDefaultCredentials() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.usingDefault
+}
+
+// TokenVersion 返回当前会话版本号，用于签发与校验 JWT。
+func (s *Store) TokenVersion() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tokenVersion
+}
+
+// InvalidateTokens 递增会话版本号，使所有已签发 Token 立即失效。
+func (s *Store) InvalidateTokens() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return apperr.New("api.errors.accountUnavailable", "账号存储不可用", nil)
+	}
+	next := s.tokenVersion + 1
+	row := database.Setting{Name: keyTokenVersion, Value: strconv.Itoa(next)}
+	if err := s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value"}),
+	}).Create(&row).Error; err != nil {
+		return apperr.Wrap("api.errors.saveAccountFailed", "保存账号失败: "+err.Error(), nil, err)
+	}
+	s.tokenVersion = next
+	return nil
 }
 
 // Verify 校验登录凭据。
@@ -178,6 +214,8 @@ func (s *Store) Update(currentPassword string, newUsername *string, newPassword 
 	rows := []database.Setting{
 		{Name: keyUsername, Value: targetUsername},
 		{Name: keyPasswordHash, Value: targetHash},
+		// 账号凭据变更后旧 Token 一律失效
+		{Name: keyTokenVersion, Value: strconv.Itoa(s.tokenVersion + 1)},
 	}
 	if err := s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "name"}},
@@ -189,6 +227,7 @@ func (s *Store) Update(currentPassword string, newUsername *string, newPassword 
 	usingDefault := targetUsername == config.DefaultUsername && verifyPassword(targetHash, config.DefaultPassword)
 	s.username = targetUsername
 	s.passwordHash = targetHash
+	s.tokenVersion++
 	s.usingDefault = usingDefault
 	return targetUsername, usingDefault, nil
 }

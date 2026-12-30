@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"net/http"
 	"path/filepath"
 	"rss-tracker-backend/api/handler"
@@ -51,7 +50,15 @@ func main() {
 	// 管理员账号：环境变量作为初始默认值，界面修改后落库并优先于环境变量
 	accountStore, err := account.NewStore(database.DB, cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize account store: %v", err)
+		utils.Fatalf("Failed to initialize account store: %v", err)
+	}
+
+	// 启动安全告警
+	if cfg.JWTSecret == "default-secret-key" {
+		utils.Warnf("[Security] JWT_SECRET 仍为默认值 default-secret-key，暴露到公网前必须修改为随机密钥")
+	}
+	if accountStore.UsingDefaultCredentials() {
+		utils.Warnf("[Security] 仍在使用默认账号密码 %s/%s，请登录后在设置中修改（或设置 RSS_USER/RSS_PASS）", config.DefaultUsername, config.DefaultPassword)
 	}
 
 	// 抓取连接池按并发数初始化
@@ -60,7 +67,7 @@ func main() {
 	// 定时任务：定期抓取 + 定期清理（抓取间隔可在运行时修改）
 	scheduler := timer.NewScheduler(database.DB, settingStore, cfg.CleanupIntervalMinutes)
 	if err := scheduler.Start(); err != nil {
-		log.Fatalf("Failed to start scheduler: %v", err)
+		utils.Fatalf("Failed to start scheduler: %v", err)
 	}
 	defer scheduler.Stop()
 
@@ -89,7 +96,7 @@ func main() {
 		api.POST("/login", h.Limiter.Middleware(), h.Login)
 
 		auth := api.Group("/")
-		auth.Use(middleware.AuthMiddleware(cfg.JWTSecret))
+		auth.Use(middleware.AuthMiddleware(cfg.JWTSecret, accountStore.TokenVersion))
 		{
 			// 订阅源
 			auth.GET("/feeds", h.GetFeeds)
@@ -130,6 +137,7 @@ func main() {
 			// 管理员账号
 			auth.GET("/account", h.GetAccount)
 			auth.PUT("/account", h.UpdateAccount)
+			auth.POST("/account/logout-all", h.LogoutAll)
 		}
 	}
 
