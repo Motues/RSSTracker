@@ -35,6 +35,13 @@ type Config struct {
 	LoginMaxAttempts int
 	// LoginLockMinutes 触发上限后的锁定时长（分钟）
 	LoginLockMinutes int
+
+	// 日志配置：默认只输出 stdout，LOG_FILE 非空时同时写文件并轮转。
+	LogFile       string
+	LogLevel      string
+	LogMaxSizeMB  int
+	LogMaxBackups int
+	LogMaxAgeDays int
 }
 
 func LoadConfig() *Config {
@@ -59,6 +66,12 @@ func LoadConfig() *Config {
 
 		LoginMaxAttempts: getEnvInt("LOGIN_MAX_ATTEMPTS", 5),
 		LoginLockMinutes: getEnvInt("LOGIN_LOCK_MINUTES", 15),
+
+		LogFile:       getEnv("LOG_FILE", ""),
+		LogLevel:      getEnv("LOG_LEVEL", "info"),
+		LogMaxSizeMB:  getEnvInt("LOG_MAX_SIZE_MB", 10),
+		LogMaxBackups: getEnvInt("LOG_MAX_BACKUPS", 5),
+		LogMaxAgeDays: getEnvInt("LOG_MAX_AGE_DAYS", 30),
 	}
 }
 

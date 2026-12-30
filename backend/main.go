@@ -22,9 +22,26 @@ func main() {
 
 	gin.SetMode(gin.ReleaseMode)
 
-	utils.InitLogger() // 日志初始化
-
 	cfg := config.LoadConfig() // 获取环境变量
+
+	// 日志初始化：始终 stdout，可选 LOG_FILE 轮转；目录不可写时降级而不是退出
+	if err := utils.InitLogger(utils.LogOptions{
+		Level:      cfg.LogLevel,
+		File:       cfg.LogFile,
+		MaxSizeMB:  cfg.LogMaxSizeMB,
+		MaxBackups: cfg.LogMaxBackups,
+		MaxAgeDays: cfg.LogMaxAgeDays,
+	}); err != nil {
+		// Logger 会降级为仅 stdout，这里把失败原因记录下来
+		utils.Warnf("%v", err)
+	}
+	defer utils.CloseLogger()
+	if cfg.LogFile == "" {
+		utils.Infof("[Logger] 未配置 LOG_FILE，日志仅输出到 stdout")
+	} else {
+		utils.Infof("[Logger] 日志同时输出到 stdout 与 %s", cfg.LogFile)
+	}
+	gin.DefaultWriter = utils.NewWriter()
 
 	database.InitDB(cfg) // 初始化数据库
 
@@ -57,7 +74,8 @@ func main() {
 		Limiter:   middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
 	}
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(middleware.AccessLog(), gin.Recovery())
 
 	// 只在反向代理位于本机时才信任 X-Forwarded-For，避免外部伪造真实 IP
 	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
