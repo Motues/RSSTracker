@@ -26,10 +26,19 @@ func (h *Handler) folderExists(id uint) bool {
 }
 
 func (h *Handler) GetFolders(c *gin.Context) {
-	var folders []database.Folder
-	if err := h.DB.Order("sort_order asc").Order("id asc").Find(&folders).Error; err != nil {
+	result, err := h.folderList()
+	if err != nil {
 		fail(c, http.StatusInternalServerError, "读取分组失败", "api.errors.readFoldersFailed", nil)
 		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 200, "data": result})
+}
+
+// folderList 读取分组及其统计信息
+func (h *Handler) folderList() ([]folderDTO, error) {
+	var folders []database.Folder
+	if err := h.DB.Order("sort_order asc").Order("id asc").Find(&folders).Error; err != nil {
+		return nil, err
 	}
 
 	var stats []struct {
@@ -37,12 +46,14 @@ func (h *Handler) GetFolders(c *gin.Context) {
 		FeedCount   int
 		UnreadCount int
 	}
-	h.DB.Model(&database.Feed{}).
+	if err := h.DB.Model(&database.Feed{}).
 		Select(`folder_id,
 			COUNT(*) as feed_count,
 			SUM(CASE WHEN unread_count > 0 THEN unread_count ELSE 0 END) as unread_count`).
 		Where("folder_id IS NOT NULL").
-		Group("folder_id").Scan(&stats)
+		Group("folder_id").Scan(&stats).Error; err != nil {
+		return nil, err
+	}
 
 	statMap := make(map[uint]int, len(stats))
 	for i, s := range stats {
@@ -59,7 +70,7 @@ func (h *Handler) GetFolders(c *gin.Context) {
 		result = append(result, dto)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 200, "data": result})
+	return result, nil
 }
 
 func (h *Handler) CreateFolder(c *gin.Context) {
@@ -131,6 +142,10 @@ func (h *Handler) UpdateFolder(c *gin.Context) {
 		name := strings.TrimSpace(*json.Name)
 		if name == "" {
 			fail(c, http.StatusBadRequest, "请填写分组名称", "api.errors.folderNameRequired", nil)
+			return
+		}
+		if len([]rune(name)) > 60 {
+			fail(c, http.StatusBadRequest, "分组名称过长", "api.errors.folderNameTooLong", nil)
 			return
 		}
 		var count int64

@@ -21,6 +21,8 @@ type Config struct {
 	DBPath      string
 	JWTSecret   string
 	StaticPath  string
+	// ListenAddr 服务监听地址：LISTEN_ADDR 优先，否则取 PORT（默认 14080）。
+	ListenAddr string
 
 	// AllowPrivateNetworks 是否允许抓取/探测私有网络与回环地址。
 	// 默认允许（便于局域网部署），设为 false 时拒绝私有地址与重定向到私有地址（SSRF 防护）。
@@ -63,6 +65,7 @@ func LoadConfig() *Config {
 		DBPath:      getEnv("DB_PATH", "./data/rss.db"),
 		JWTSecret:   getEnv("JWT_SECRET", "default-secret-key"),
 		StaticPath:  getEnv("STATIC_PATH", "./dist"),
+		ListenAddr:  listenAddr(),
 
 		AllowPrivateNetworks: getEnvBool("ALLOW_PRIVATE_NETWORKS", true),
 
@@ -80,6 +83,18 @@ func LoadConfig() *Config {
 		LogMaxBackups: getEnvInt("LOG_MAX_BACKUPS", 5),
 		LogMaxAgeDays: getEnvInt("LOG_MAX_AGE_DAYS", 30),
 	}
+}
+
+// listenAddr 解析监听地址：LISTEN_ADDR 支持 ":14080" / "127.0.0.1:14080"，
+// 否则用 PORT（默认 14080）拼成 ":14080"。
+func listenAddr() string {
+	if addr := strings.TrimSpace(os.Getenv("LISTEN_ADDR")); addr != "" {
+		if !strings.Contains(addr, ":") {
+			return ":" + addr
+		}
+		return addr
+	}
+	return ":" + getEnv("PORT", "14080")
 }
 
 func getEnv(key, defaultValue string) string {

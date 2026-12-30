@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/net/html"
 	"gorm.io/gorm"
 )
 
@@ -18,7 +19,12 @@ type articleDTO struct {
 	FeedTitle  string `json:"feed_title"`
 	FolderID   *uint  `json:"folder_id"`
 	FolderName string `json:"folder_name"`
+	// Summary 服务端生成的纯文本摘要（列表默认不再传完整 description）
+	Summary string `json:"summary"`
 }
+
+// articleSummaryMaxRunes 列表摘要的最大字符数。
+const articleSummaryMaxRunes = 300
 
 // articleScope 把 /api/articles 的过滤条件封装成可复用的 scopes，
 // 这样列表查询与“全部标记已读”可以共享同一套筛选逻辑。
@@ -55,12 +61,8 @@ func (h *Handler) articleScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 			db = db.Where(`(title LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\')`, like, like)
 		}
 		if since, ok := rangeStart(timeRange); ok {
-			// pub_date 在 SQLite 里存的是带时区的文本（如 2026-10-23 04:00:00+00:00）。
-			// 直接拿它和 Go 传进来的时间做比较会变成文本比较，等于拿"本地时区字面量"
-			// 跟"UTC 字面量"比大小，在 +08:00 下整体偏 8 小时（"今天"要到早上 8 点才有结果）。
-			// julianday() 按真实时刻换算，不受字面时区影响。
-			db = db.Where("julianday(pub_date) >= julianday(?)",
-				since.UTC().Format("2006-01-02 15:04:05"))
+			// pub_date 已统一按 UTC 文本存储，直接比较即可（不再混用 julianday）。
+			db = db.Where("pub_date >= ?", since.UTC())
 		}
 		return db
 	}
@@ -122,15 +124,17 @@ func parseArticleCursor(raw string) (pubDate string, id uint, has bool, ok bool)
 	return text[:sep], uint(parsed), true, true
 }
 
-// articleCursor 为一条文章生成"下一页"游标
-func (h *Handler) articleCursor(a database.Article) string {
-	var pubDate string
-	if err := h.DB.Raw("SELECT CAST(pub_date AS TEXT) FROM articles WHERE id = ?", a.ID).
-		Row().Scan(&pubDate); err != nil || pubDate == "" {
-		// 极端情况（取完列表后这条被清理）退回到 Go 侧格式化，保证游标仍然可用
-		pubDate = a.PubDate.UTC().Format("2006-01-02 15:04:05.999999999-07:00")
+// articleRow 在主查询里直接带出数据库中的 pub_date 文本，省去每页额外的 CAST 查询。
+type articleRow struct {
+	database.Article
+	PubDateText string `gorm:"column:pub_date_text"`
+}
+
+func (r articleRow) cursorText() string {
+	if r.PubDateText != "" {
+		return r.PubDateText
 	}
-	return encodeArticleCursor(pubDate, a.ID)
+	return r.PubDate.UTC().Format("2006-01-02 15:04:05.999999999-07:00")
 }
 
 func (h *Handler) GetArticles(c *gin.Context) {
@@ -196,19 +200,24 @@ func (h *Handler) GetArticles(c *gin.Context) {
 		query = query.Offset((page - 1) * size).Limit(fetchSize)
 	}
 
-	var articles []database.Article
-	if err := query.Find(&articles).Error; err != nil {
+	var rows []articleRow
+	if err := query.Select("articles.*, CAST(articles.pub_date AS TEXT) AS pub_date_text").Find(&rows).Error; err != nil {
 		fail(c, http.StatusInternalServerError, "查询文章失败", "api.errors.queryArticlesFailed", nil)
 		return
 	}
 
 	nextCursor := ""
-	if !groupByFeed && len(articles) > size {
-		articles = articles[:size]
-		nextCursor = h.articleCursor(articles[len(articles)-1])
+	if !groupByFeed && len(rows) > size {
+		rows = rows[:size]
+		nextCursor = encodeArticleCursor(rows[len(rows)-1].cursorText(), rows[len(rows)-1].ID)
 	}
 
-	items := h.decorateArticles(articles)
+	articles := make([]database.Article, len(rows))
+	for i := range rows {
+		articles[i] = rows[i].Article
+	}
+	includeDescription := c.Query("include_description") == "1" || strings.EqualFold(c.Query("include_description"), "true")
+	items := h.decorateArticles(articles, includeDescription)
 
 	// 向上取整，避免总数正好是 size 整数倍时多出一页空白
 	totalPages := int((total + int64(size) - 1) / int64(size))
@@ -229,8 +238,48 @@ func (h *Handler) GetArticles(c *gin.Context) {
 	})
 }
 
-// decorateArticles 为文章补上订阅源标题与分组信息
-func (h *Handler) decorateArticles(articles []database.Article) []articleDTO {
+// summarizeHTML 把 HTML 摘要转成压缩空白的纯文本，并按字符数截断。
+func summarizeHTML(raw string, limit int) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var b strings.Builder
+	tokenizer := html.NewTokenizer(strings.NewReader(raw))
+	skipDepth := 0
+	for {
+		tokenType := tokenizer.Next()
+		if tokenType == html.ErrorToken {
+			break
+		}
+		token := tokenizer.Token()
+		switch token.Type {
+		case html.TextToken:
+			if skipDepth == 0 {
+				b.WriteString(token.Data)
+				b.WriteByte(' ')
+			}
+		case html.StartTagToken:
+			name := strings.ToLower(token.Data)
+			if name == "script" || name == "style" {
+				skipDepth++
+			}
+		case html.EndTagToken:
+			name := strings.ToLower(token.Data)
+			if (name == "script" || name == "style") && skipDepth > 0 {
+				skipDepth--
+			}
+		}
+	}
+	text := strings.Join(strings.Fields(b.String()), " ")
+	runes := []rune(text)
+	if limit > 0 && len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return text
+}
+
+// decorateArticles 为文章补上订阅源标题、分组信息与纯文本摘要
+func (h *Handler) decorateArticles(articles []database.Article, includeDescription bool) []articleDTO {
 	items := make([]articleDTO, 0, len(articles))
 	if len(articles) == 0 {
 		return items
@@ -256,6 +305,10 @@ func (h *Handler) decorateArticles(articles []database.Article) []articleDTO {
 
 	for _, a := range articles {
 		dto := articleDTO{Article: a}
+		dto.Summary = summarizeHTML(a.Description, articleSummaryMaxRunes)
+		if !includeDescription {
+			dto.Description = ""
+		}
 		if f, ok := feedMap[a.FeedID]; ok {
 			dto.FeedTitle = f.ResolveDisplayTitle()
 			dto.FolderID = f.FolderID
@@ -295,9 +348,21 @@ func (h *Handler) MarkRead(c *gin.Context) {
 		return
 	}
 	if !article.IsRead {
-		h.DB.Model(&article).Update("is_read", true)
-		h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).
-			UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - 1, 0)"))
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&database.Article{}).Where("id = ? AND is_read = ?", article.ID, false).Update("is_read", true)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			return tx.Model(&database.Feed{}).Where("id = ?", article.FeedID).
+				UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - 1, 0)")).Error
+		})
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Article marked as read"}, "api.article.markedRead", map[string]any{"count": 1}))
 }
@@ -315,9 +380,21 @@ func (h *Handler) MarkUnread(c *gin.Context) {
 		return
 	}
 	if article.IsRead {
-		h.DB.Model(&article).Update("is_read", false)
-		h.DB.Model(&database.Feed{}).Where("id = ?", article.FeedID).
-			UpdateColumn("unread_count", gorm.Expr("unread_count + 1"))
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&database.Article{}).Where("id = ? AND is_read = ?", article.ID, true).Update("is_read", false)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			return tx.Model(&database.Feed{}).Where("id = ?", article.FeedID).
+				UpdateColumn("unread_count", gorm.Expr("unread_count + 1")).Error
+		})
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "Article marked as unread"}, "api.article.markedUnread", nil))
 }
@@ -356,34 +433,43 @@ func (h *Handler) UnstarArticle(c *gin.Context) { h.setStarred(c, false) }
 func (h *Handler) MarkAllRead(c *gin.Context) {
 	scope := h.articleScope(c)
 
-	var rows []struct {
-		FeedID uint
-		Cnt    int64
-	}
-	if err := h.DB.Model(&database.Article{}).Scopes(scope).
-		Select("feed_id, COUNT(*) as cnt").
-		Where("is_read = ?", false).
-		Group("feed_id").Scan(&rows).Error; err != nil {
+	var affected int64
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var rows []struct {
+			FeedID uint
+			Cnt    int64
+		}
+		if err := tx.Model(&database.Article{}).Scopes(scope).
+			Select("feed_id, COUNT(*) as cnt").
+			Where("is_read = ?", false).
+			Group("feed_id").Scan(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+
+		if err := tx.Model(&database.Article{}).Scopes(scope).
+			Where("is_read = ?", false).Update("is_read", true).Error; err != nil {
+			return err
+		}
+
+		for _, row := range rows {
+			affected += row.Cnt
+			if err := tx.Model(&database.Feed{}).Where("id = ?", row.FeedID).
+				UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - ?, 0)", row.Cnt)).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
 		return
 	}
-
-	if len(rows) == 0 {
+	if affected == 0 {
 		c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "没有需要标记的文章", "data": gin.H{"affected": 0}}, "api.article.noneToMark", nil))
 		return
-	}
-
-	if err := h.DB.Model(&database.Article{}).Scopes(scope).
-		Where("is_read = ?", false).Update("is_read", true).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
-		return
-	}
-
-	var affected int64
-	for _, row := range rows {
-		affected += row.Cnt
-		h.DB.Model(&database.Feed{}).Where("id = ?", row.FeedID).
-			UpdateColumn("unread_count", gorm.Expr("MAX(unread_count - ?, 0)", row.Cnt))
 	}
 
 	c.JSON(http.StatusOK, withMessage(gin.H{

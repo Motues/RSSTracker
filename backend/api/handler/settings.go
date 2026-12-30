@@ -77,12 +77,28 @@ func (h *Handler) GetSettings(c *gin.Context) {
 				"go_version":          runtime.Version(),
 				"os":                  runtime.GOOS,
 				"arch":                runtime.GOARCH,
+				"version":             versionOrDev(h.Version),
+				"commit":              commitOrUnknown(h.Commit),
 			},
 			"recommended_concurrency": recommended,
 			"recommend_reason":        reason,
 			"recommend_reason_items":  reasonItems,
 		},
 	})
+}
+
+func versionOrDev(version string) string {
+	if version == "" {
+		return "dev"
+	}
+	return version
+}
+
+func commitOrUnknown(commit string) string {
+	if commit == "" {
+		return "unknown"
+	}
+	return commit
 }
 
 // UpdateSettings 保存设置（支持部分字段），返回保存后的完整设置

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"rss-tracker-backend/api/handler"
 	"rss-tracker-backend/api/middleware"
@@ -13,12 +17,19 @@ import (
 	"rss-tracker-backend/internal/timer"
 	"rss-tracker-backend/utils"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-func main() {
+// 构建时通过 -ldflags "-X main.version=... -X main.commit=..." 注入。
+var (
+	version = "dev"
+	commit  = "unknown"
+)
 
+func main() {
 	gin.SetMode(gin.ReleaseMode)
 
 	cfg := config.LoadConfig() // 获取环境变量
@@ -80,11 +91,14 @@ func main() {
 	// 4. 设置路由与处理器
 	h := &handler.Handler{
 		DB:        database.DB,
-		Config:    cfg, // 传递配置以便在 Login 中校验用户名密码
+		Config:    cfg,
 		Account:   accountStore,
 		Settings:  settingStore,
 		Scheduler: scheduler,
 		Limiter:   middleware.NewLoginLimiter(cfg.LoginMaxAttempts, cfg.LoginLockMinutes),
+		Version:   version,
+		Commit:    commit,
+		StartedAt: time.Now(),
 	}
 
 	r := gin.New()
@@ -99,6 +113,7 @@ func main() {
 	// 2. API 路由分组
 	api := r.Group("/api")
 	{
+		api.GET("/health", h.Health)
 		api.POST("/login", h.Limiter.Middleware(), h.Login)
 
 		auth := api.Group("/")
@@ -106,6 +121,7 @@ func main() {
 		{
 			// 订阅源
 			auth.GET("/feeds", h.GetFeeds)
+			auth.GET("/overview", h.Overview)
 			auth.POST("/feeds", h.AddFeed)
 			auth.PUT("/feeds/:id", h.UpdateFeed)
 			auth.DELETE("/feeds/:id", h.DeleteFeed)
@@ -164,5 +180,44 @@ func main() {
 		c.File(filepath.Join(cfg.StaticPath, "index.html"))
 	})
 
-	r.Run(":14080")
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		utils.Infof("[Server] 监听 %s（version=%s commit=%s）", cfg.ListenAddr, version, commit)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+			return
+		}
+		serverErr <- nil
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case err := <-serverErr:
+		if err != nil {
+			utils.Errorf("[Server] 启动失败: %v", err)
+			utils.CloseLogger()
+			os.Exit(1)
+		}
+	case sig := <-sigCh:
+		utils.Infof("[Server] 收到信号 %s，开始优雅退出...", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			utils.Warnf("[Server] 关闭 HTTP 服务超时: %v", err)
+		}
+		scheduler.Stop()
+		if err := database.Close(); err != nil {
+			utils.Warnf("[Server] 关闭数据库失败: %v", err)
+		}
+		utils.Infof("[Server] 已退出")
+	}
 }
