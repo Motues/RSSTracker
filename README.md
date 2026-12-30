@@ -17,7 +17,7 @@
 - **Forgiving feed parsing.** If a feed has common XML syntax problems — stray `&`, HTML entities, illegal control characters, unquoted attributes, or unclosed tags/CDATA — RSSTracker repairs what it can before giving up and reports unresolved errors in diagnostics.
 - **Automatic cleanup that sticks.** Old articles are cleaned up on a schedule (default: read articles older than 30 days; unread and starred items are kept by default). Cleaned-up entries are remembered, so they do not come back as unread on the next fetch.
 - **Settings that apply immediately.** Retention period and scope, fetch concurrency, and fetch interval can be changed from the Settings dialog and survive restarts. Environment variables are just the defaults.
-- **Account credentials you can change.** The administrator username and password can be updated from the Settings dialog; the password is stored as a salted hash and takes precedence over environment defaults. Signing in with the factory defaults (`admin` / `password`) opens a reminder to change them.
+- **Account credentials and sessions you control.** The administrator username and password can be updated from the Settings dialog; the password is stored as a salted hash and takes precedence over environment defaults. Changing credentials or pressing "Sign out all devices" immediately invalidates old login tokens. Signing in with the factory defaults (`admin` / `password`) opens a reminder to change them.
 - **Private by default.** Articles open on the original website rather than inside the app, and external links never send a Referer.
 - **Bilingual interface.** Switch between 简体中文 and English on the login page, in Settings, or from the header; interface copy and API feedback switch immediately, and the choice is remembered in the browser.
 - **Comfortable on every screen.** Light, dark, and system themes; a mobile-friendly drawer sidebar; remembered view, filters, and scroll position; toast notifications instead of browser alerts.
@@ -81,7 +81,7 @@ Verify downloads against the `SHA256SUMS` asset (`sha256sum --check SHA256SUMS`)
 
 ### Build from source
 
-Requirements: Go 1.25+, Node.js 18+, and pnpm.
+Requirements: Go 1.26+, Node.js 18+, and pnpm.
 
 ```bash
 cd frontend
@@ -109,10 +109,19 @@ Set these as environment variables or in `backend/.env`:
 | `FETCH_INTERVAL` | Scheduled fetch interval, e.g. `8h` or `30m` | `8h` |
 | `FETCH_CONCURRENCY` | Number of feeds fetched in parallel (1–32) | `4` |
 | `ARTICLE_RETENTION_DAYS` | Days to keep history; `0` disables automatic cleanup | `30` |
+| `CLEANUP_INTERVAL_MINUTES` | Interval of the scheduled cleanup job (minutes) | `720` |
+| `LISTEN_ADDR` / `PORT` | Listen address (`LISTEN_ADDR` takes precedence, e.g. `127.0.0.1:14080`; otherwise `PORT`) | `:14080` |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCK_MINUTES` | Consecutive failed logins per IP before lockout (`0` disables), and lock duration | `5` / `15` |
+| `ALLOW_PRIVATE_NETWORKS` | Allow fetching/probing private and loopback addresses; set `false` to reject private addresses and redirects to them (SSRF protection) | `true` |
+| `LOG_FILE` | Optional log file path; when empty logs go to stdout only; when set, logs rotate by size | empty |
+| `LOG_LEVEL` | `debug` / `info` / `warn` / `error` | `info` |
+| `LOG_MAX_SIZE_MB` / `LOG_MAX_BACKUPS` / `LOG_MAX_AGE_DAYS` | Log rotation limits when `LOG_FILE` is set | `10` / `5` / `30` |
 
-Fetch interval, concurrency, and retention can also be changed in the Settings dialog. Values changed there are saved in the database and take precedence over the environment defaults. The administrator username and password can be changed there too: saved credentials are stored as a salted hash and override `RSS_USER` / `RSS_PASS` on the next sign-in.
+A full template is available in [`.env.example`](.env.example). Fetch interval, concurrency, and retention can also be changed in the Settings dialog. Values changed there are saved in the database and take precedence over the environment defaults. The administrator username and password can be changed there too: saved credentials are stored as a salted hash and override `RSS_USER` / `RSS_PASS` on the next sign-in.
 
-Change the default credentials and `JWT_SECRET` before exposing an instance to the internet, and put it behind an HTTPS reverse proxy when needed.
+Change the default credentials and `JWT_SECRET` before exposing an instance to the internet, and put it behind an HTTPS reverse proxy when needed. Starting with the default `JWT_SECRET` or default credentials logs a security warning. Health checks are available at `GET /api/health` (no auth) and are used by the Docker `HEALTHCHECK`.
+
+`pub_date` is stored and compared in UTC; older databases are normalized on startup after a backup is written. Article links are restricted to `http`/`https` in both backend and frontend.
 
 ## Documentation
 

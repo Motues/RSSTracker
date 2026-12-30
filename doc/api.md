@@ -1,8 +1,8 @@
 # API 文档
 
 - 基础地址：`http://<host>:14080`
-- 除 `POST /api/login` 外，所有接口都需要请求头 `Authorization: Bearer <token>`
-- 响应统一为 JSON：成功时 `code` 为 `200`，失败时为对应 HTTP 状态码（`400` / `401` / `404` / `429` / `500`）
+- 除 `POST /api/login` 与 `GET /api/health` 外，所有接口都需要请求头 `Authorization: Bearer <token>`
+- 响应统一为 JSON：成功时 `code` 为 `200`，失败时为对应 HTTP 状态码（`400` / `401` / `404` / `409` / `429` / `500` / `503`）
   ```json
   { "code": 200, "message": "提示信息", "data": { } }
   ```
@@ -11,8 +11,29 @@
   ```json
   { "code": 200, "message": "设置已保存", "message_key": "api.settings.saved", "data": { } }
   ```
-- 时间字段为 RFC3339 字符串（例如 `2026-09-26T20:44:19.123+08:00`）
-- 未带 Token 或 Token 失效：`401 { "code": 401, "message": "Invalid token" }`
+- 时间字段为 RFC3339 字符串（例如 `2026-09-26T20:44:19.123+08:00`）；数据库内 `pub_date` 统一按 UTC 存储
+- 未带 Token、Token 失效或会话版本已失效：`401 { "code": 401, "message": "Invalid token" }`
+
+## 健康检查
+
+### `GET /api/health`
+
+无需鉴权。检查 SQLite 是否可 `Ping`，返回当前版本与运行时长：
+
+```json
+{
+  "code": 200,
+  "data": {
+    "status": "ok",
+    "database": "ok",
+    "version": "1.2.3",
+    "commit": "abc1234",
+    "uptime_seconds": 3600
+  }
+}
+```
+
+数据库不可用时返回 `503`，`status` / `database` 为 `error`。Docker `HEALTHCHECK` 与反向代理探活应使用该接口。
 
 ## 认证
 
@@ -83,7 +104,7 @@
 - 若用户名和新密码都没有变化，返回 `400`。
 - 当前密码不正确返回 `400`（不会触发登录限流，也不会让当前 Token 失效）：
   `{ "code": 400, "message": "当前密码不正确", "message_key": "api.errors.currentPasswordIncorrect" }`
-- 修改成功后当前 Token 在过期前仍有效，下次登录使用新凭据。
+- 修改成功后会使所有旧 Token 立即失效（会话版本递增）；响应会返回一个新 Token 供当前会话继续使用。
 
 成功：
 
@@ -92,8 +113,16 @@
   "code": 200,
   "message": "账号已更新",
   "message_key": "api.account.updated",
-  "data": { "username": "root", "using_default_credentials": false }
+  "data": { "username": "root", "using_default_credentials": false, "token": "<new-jwt>" }
 }
+```
+
+### `POST /api/account/logout-all`
+
+递增会话版本号，使所有设备上已签发的 Token（包括当前请求使用的 Token）立即失效。
+
+```json
+{ "code": 200, "message": "已退出所有设备", "message_key": "api.account.loggedOutAll" }
 ```
 
 ## 订阅源
@@ -116,12 +145,15 @@
       "folder_id": 2,
       "sort_order": 1,
       "last_fetch": "2026-09-26T20:44:19+08:00",
+      "last_fetch_attempt": "2026-09-26T20:44:18+08:00",
+      "next_fetch_at": "0001-01-01T00:00:00Z",
       "last_duration_ms": 412,
       "fail_count": 0,
       "is_failed": false,
       "last_error": "",
       "unread_count": 5,
-      "suggested_url": ""
+      "suggested_url": "",
+      "final_url": "https://example.com/feed.xml"
     }
   ]
 }
@@ -137,6 +169,23 @@
 | `last_error` | 最近一次抓取失败的原因（成功后清空） |
 | `last_duration_ms` | 最近一次抓取耗时（毫秒） |
 | `suggested_url` | 连续失败后自动探测到的替代链接 |
+| `last_fetch_attempt` | 最近一次开始抓取的时间（成功或失败），从未抓取时为 `0001-01-01T00:00:00Z` |
+| `next_fetch_at` | 失败退避后的最早下次抓取时间；零值表示无限制 |
+| `final_url` | 跟随重定向后的最终地址；与 `url` 不同时可用于诊断重定向 |
+
+### `GET /api/overview`
+
+一次返回侧边栏需要的订阅与分组数据，减少前端轮询请求数：
+
+```json
+{
+  "code": 200,
+  "data": {
+    "feeds": [ /* 同 GET /api/feeds 的 data */ ],
+    "folders": [ /* 同 GET /api/folders 的 data */ ]
+  }
+}
+```
 
 ### `POST /api/feeds`
 
@@ -180,14 +229,15 @@
 
 ### `PUT /api/feeds/:id`
 
-修改订阅链接与 / 或自定义标题，字段都可选。
+修改订阅链接、自定义标题与 / 或所属分组，字段都可选。
 
 ```json
-{ "url": "https://example.com/rss.xml", "custom_title": "我的博客" }
+{ "url": "https://example.com/rss.xml", "custom_title": "我的博客", "folder_id": 2 }
 ```
 
 - `custom_title` 传空字符串表示恢复使用订阅源自带标题
-- `url` 变化时同样会做自动发现，并触发一次重新抓取
+- `url` 变化时同样会做自动发现，清空缓存验证信息并触发一次重新抓取
+- `folder_id`：省略表示不改分组；显式 `null`（或 `""` / `"none"`）移到未分组；传分组 ID 移到对应分组并重排 `sort_order`
 - 成功返回 `data` 为更新后的订阅对象；冲突返回 `400`（`该链接已被其他订阅使用`）
 
 ### `DELETE /api/feeds/:id`
@@ -206,13 +256,13 @@
 |---|---|---|
 | `delete` | 删除订阅及其文章 | - |
 | `mark_read` | 把所选订阅的全部文章标记为已读 | - |
-| `refresh` | 立即抓取所选订阅（同步等待，最长 90 秒） | - |
+| `refresh` | 立即抓取所选订阅（同步等待，最长 90 秒；忽略失败退避，已有全量刷新进行中时返回 409 `api.fetch.alreadyRunning`） | - |
 | `move` | 移动到分组 | `move_to`：分组 ID 字符串，`"none"` 或空串表示未分组 |
 
 响应包含受影响数量，`refresh` 还会返回抓取汇总：
 
 ```json
-{ "code": 200, "message": "刷新完成", "data": { "affected": 1, "summary": { "total": 1, "succeeded": 1, "failed": 0, "new_articles": 4, "timed_out": false } } }
+{ "code": 200, "message": "刷新完成", "data": { "affected": 1, "summary": { "total": 1, "succeeded": 1, "failed": 0, "new_articles": 4, "skipped_old": 0, "skipped_backoff": 0, "timed_out": false } } }
 ```
 
 ### `POST /api/feeds/reorder`
@@ -241,9 +291,13 @@
         "id": 1,
         "display_title": "Example Feed",
         "url": "https://example.com/feed.xml",
+        "final_url": "https://example.com/feed.xml",
         "folder_id": 2,
         "folder_name": "技术",
         "last_fetch": "2026-09-26T20:44:19+08:00",
+        "last_fetch_attempt": "2026-09-26T20:44:18+08:00",
+        "next_fetch_at": null,
+        "fetching": false,
         "last_duration_ms": 412,
         "fail_count": 0,
         "is_failed": false,
@@ -270,7 +324,9 @@
 }
 ```
 
-> 该接口会顺带用实际统计值纠正 `feeds.unread_count` 的漂移。
+> 该接口为只读接口，不再修改 `feeds.unread_count`；计数由写操作事务维护，并由后台定时任务批量校准。
+> `fetching` 为内存态（当前是否正在抓取），`next_fetch_at` 在失败退避时才有值。
+> `final_url` 为重定向后的最终地址，`last_fetch_attempt` 为最近一次开始抓取的时间。
 
 ### `GET /api/feeds/export`
 
@@ -282,13 +338,15 @@
 
 - 递归解析 `<outline>`，分组层级用 `父 / 子` 形式写入分组名
 - 已存在的订阅会跳过
+- 上传文件限制 2MB，超过返回 `400`，`message_key` 为 `api.errors.fileTooLarge`
+- 每个订阅链接都会校验（仅允许合法 `http/https` 地址），非法链接跳过并计入 `invalid`
 - 导入完成后在后台并发抓取新订阅
 
 ```json
 {
   "code": 200,
   "message": "导入完成：新增 12 个，跳过 3 个（已存在），新建分组 2 个",
-  "data": { "imported": 12, "skipped": 3, "new_folders": 2, "fetch_started": true, "background_sync": 12 }
+  "data": { "imported": 12, "skipped": 3, "invalid": 0, "new_folders": 2, "fetch_started": true, "background_sync": 12 }
 }
 ```
 
@@ -357,6 +415,7 @@
 | `page` | 页码，从 1 开始；仅在**不带** `cursor` 时用于 offset 分页 | `1` |
 | `cursor` | 游标分页：上一页返回的 `next_cursor`，原样回传即可。带了 `cursor` 就忽略 `page` | - |
 | `size` | 每页数量，上限 500 | `10` |
+| `include_description` | 传 `1` / `true` 时返回完整 `description` | 不返回（`description` 置空） |
 
 ```json
 {
@@ -378,7 +437,8 @@
         "title": "Example Article",
         "link": "https://example.com/article.html",
         "pub_date": "2026-09-26T20:44:19+08:00",
-        "description": "文章摘要",
+        "summary": "服务端生成的纯文本摘要（跳过脚本/样式，压缩空白，最多 300 字）",
+        "description": "",
         "is_read": false,
         "is_starred": false
       }
@@ -395,7 +455,8 @@
 > 翻页只取"排在它之后"的记录，因此边读边翻也不会漏条或重条。
 > 排序键固定为 `pub_date` + `id`（`id` 兜底，保证同一时间发布的文章顺序稳定）。
 > 游标是不透明字符串，原样回传即可；非法游标返回 400。
-> `next_cursor` 为空表示已经到底；`group=feed` 的分组视图不分页，始终为空。
+> `next_cursor` 为空表示已经到底；`group=feed` 的分组视图不返回游标，但前端可用 `page` / `size` 的 offset 分页继续加载。
+> 列表默认只返回截断后的纯文本 `summary`，`description` 为空以减小响应体积；搜索仍匹配完整的标题与摘要。
 
 ### `PATCH /api/articles/:id/read` · `PATCH /api/articles/:id/unread`
 
@@ -423,11 +484,13 @@
 {
   "code": 200,
   "message": "更新完成",
-  "data": { "total": 12, "succeeded": 11, "failed": 1, "new_articles": 8, "skipped_old": 23, "timed_out": false }
+  "data": { "total": 12, "succeeded": 11, "failed": 1, "new_articles": 8, "skipped_old": 23, "skipped_backoff": 0, "timed_out": false }
 }
 ```
 
 - `skipped_old`：本次抓取被跳过的条目数（发布时间早于保留期，或此前已被清理删除）。
+- `skipped_backoff`：因失败退避尚未到期而跳过的订阅数；手动刷新会忽略退避，因此通常为 0。
+- 若已有一轮全量刷新正在进行，返回 `409`，`message_key` 为 `api.fetch.alreadyRunning`，不会重复发起抓取。
 - 并发数取自运行时设置（`GET /api/settings`）。
 
 ### `POST /api/maintenance/cleanup`
@@ -436,13 +499,14 @@
 
 | 查询参数 | 说明 | 默认 |
 |---|---|---|
-| `days` | 保留天数，`0` 表示不清理 | 设置里的 `retention_days` |
-| `scope` | `read` 只删已读；`all` 超期的都删（收藏始终保留） | 设置里的 `retention_scope` |
+| `days` | 保留天数（0-3650），`0` 表示不清理；非法值返回 400 | 设置里的 `retention_days` |
+| `scope` | `read` 只删已读；`all` 超期的都删（收藏始终保留）；非法值返回 400 | 设置里的 `retention_scope` |
+| `vacuum` | 传 `true` 且实际删除了文章时执行 `VACUUM` 回收磁盘空间 | `false`（定时清理不执行 VACUUM） |
 
 删除前会把 `(feed_id, guid)` 写进 `article_tombstones`，所以**被清理掉的文章在后续抓取中不会被重新写回**，也不会重新变成未读。
 
 ```json
-{ "code": 200, "message": "已清理 128 篇历史文章", "data": { "deleted": 128, "retention_days": 30, "scope": "read" } }
+{ "code": 200, "message": "已清理 128 篇历史文章", "data": { "deleted": 128, "retention_days": 30, "scope": "read", "vacuumed": true } }
 ```
 
 ## 运行时设置
@@ -475,9 +539,11 @@
       "feeds": 12,
       "articles": 2400,
       "removed_records": 137,
-      "go_version": "go1.25.0",
+      "go_version": "go1.26.0",
       "os": "linux",
-      "arch": "amd64"
+      "arch": "amd64",
+      "version": "1.2.3",
+      "commit": "abc1234"
     },
     "recommended_concurrency": 12,
     "recommend_reason": "4 核 × 4，可用内存 5120MB，订阅源只有 12 个",
