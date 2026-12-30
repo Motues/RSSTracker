@@ -3,10 +3,10 @@ package timer
 import (
 	"context"
 	"fmt"
-	"log"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
 	"rss-tracker-backend/internal/settings"
+	"rss-tracker-backend/utils"
 	"sync"
 	"time"
 
@@ -53,12 +53,12 @@ func (s *Scheduler) Start() error {
 	// 清理任务固定间隔轮询，实际保留策略每次执行时从设置里读，
 	// 这样把保留天数改成 0（关闭）之后不用重启也能停掉清理
 	if _, err := s.cron.AddFunc(fmt.Sprintf("@every %s", s.cleanupInterval), s.runCleanup); err != nil {
-		log.Printf("Warning: 清理任务注册失败: %v", err)
+		utils.Warnf("清理任务注册失败: %v", err)
 	}
 
 	s.cron.Start()
 	s.started = true
-	log.Printf("[Cron] 定时任务已启动（抓取间隔 %s，清理间隔 %s，保留 %d 天，范围 %s，并发 %d）",
+	utils.Infof("[Cron] 定时任务已启动（抓取间隔 %s，清理间隔 %s，保留 %d 天，范围 %s，并发 %d）",
 		current.FetchInterval, s.cleanupInterval, current.RetentionDays, current.RetentionScope, current.FetchConcurrency)
 
 	// 启动时先清理一次，避免长期未重启导致数据堆积
@@ -92,14 +92,21 @@ func (s *Scheduler) UpdateFetchInterval(interval string) error {
 		return fmt.Errorf("重排抓取任务失败: %w", err)
 	}
 	s.fetchEntryID = entryID
-	log.Printf("[Cron] 抓取间隔已更新为 %s", spec)
+	utils.Infof("[Cron] 抓取间隔已更新为 %s", spec)
 	return nil
 }
 
 // Stop 停止调度器
 func (s *Scheduler) Stop() {
-	if s.cron != nil {
-		s.cron.Stop()
+	if s.cron == nil {
+		return
+	}
+	ctx := s.cron.Stop()
+	// 等待正在执行的抓取/清理收尾，避免数据库在任务仍写入时被关闭
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		utils.Warnf("[Cron] 等待定时任务收尾超时（10s）")
 	}
 }
 
@@ -107,10 +114,10 @@ func (s *Scheduler) Stop() {
 func (s *Scheduler) runFetch() {
 	current := s.store.Get()
 
-	log.Printf("[Cron] 开始定时抓取订阅源（并发 %d）...", current.FetchConcurrency)
+	utils.Infof("[Cron] 开始定时抓取订阅源（并发 %d）...", current.FetchConcurrency)
 	var feeds []database.Feed
 	if err := s.db.Find(&feeds).Error; err != nil {
-		log.Printf("[Cron] 读取订阅源失败: %v", err)
+		utils.Errorf("[Cron] 读取订阅源失败: %v", err)
 		return
 	}
 
@@ -121,17 +128,26 @@ func (s *Scheduler) runFetch() {
 		Concurrency:   current.FetchConcurrency,
 		RetentionDays: current.RetentionDays,
 	})
-	log.Printf("[Cron] 抓取完成：成功 %d / 失败 %d，新增 %d 篇，跳过超期 %d 篇",
-		summary.Succeeded, summary.Failed, summary.NewArticles, summary.SkippedOld)
+	if summary.AlreadyRunning {
+		utils.Warnf("[Cron] 已有刷新任务在进行中，跳过本轮定时抓取")
+		return
+	}
+	utils.Infof("[Cron] 抓取完成：成功 %d / 失败 %d，新增 %d 篇，跳过超期 %d 篇，退避跳过 %d 篇",
+		summary.Succeeded, summary.Failed, summary.NewArticles, summary.SkippedOld, summary.SkippedBackoff)
 }
 
 // runCleanup 执行一轮历史文章清理
 func (s *Scheduler) runCleanup() {
+	// 定时批量校准未读数，替代 GET 接口里的写操作
+	if err := service.RecalibrateUnreadCounts(s.db); err != nil {
+		utils.Warnf("[Cron] 校准未读计数失败: %v", err)
+	}
+
 	current := s.store.Get()
 	if current.RetentionDays <= 0 {
 		return
 	}
 	if _, err := service.CleanupOldArticles(s.db, current.RetentionDays, current.RetentionScope); err != nil {
-		log.Printf("[Cron] 清理历史文章失败: %v", err)
+		utils.Errorf("[Cron] 清理历史文章失败: %v", err)
 	}
 }

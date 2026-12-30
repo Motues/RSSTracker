@@ -2,11 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
+	"rss-tracker-backend/internal/settings"
+	"rss-tracker-backend/utils"
 	"strconv"
 	"strings"
 	"time"
@@ -16,16 +19,25 @@ import (
 )
 
 func (h *Handler) GetFeeds(c *gin.Context) {
+	feeds, err := h.feedList()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "读取订阅失败", "api.errors.readFeedsFailed", nil)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"code": 200, "data": feeds})
+}
+
+// feedList 读取订阅源并填充展示标题
+func (h *Handler) feedList() ([]database.Feed, error) {
 	var feeds []database.Feed
 	if err := h.DB.Order("folder_id is null desc").Order("folder_id asc").
 		Order("sort_order asc").Order("id asc").Find(&feeds).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "读取订阅失败", "api.errors.readFeedsFailed", nil)
-		return
+		return nil, err
 	}
 	for i := range feeds {
 		feeds[i].DisplayTitle = feeds[i].ResolveDisplayTitle()
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 200, "data": feeds})
+	return feeds, nil
 }
 
 func (h *Handler) AddFeed(c *gin.Context) {
@@ -107,7 +119,8 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 	var json struct {
 		URL         *string `json:"url"`
 		CustomTitle *string `json:"custom_title"`
-		FolderID    *uint   `json:"folder_id"`
+		// FolderID 用 RawMessage 区分「未传」(nil) 与显式 null（移到未分组）
+		FolderID json.RawMessage `json:"folder_id"`
 	}
 	if err := c.ShouldBindJSON(&json); err != nil {
 		fail(c, http.StatusBadRequest, "请求格式不正确", "api.errors.invalidRequest", nil)
@@ -126,6 +139,28 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 		updates["custom_title"] = strings.TrimSpace(*json.CustomTitle)
 	}
 
+	if json.FolderID != nil {
+		folderID, err := parseFolderIDField(json.FolderID)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "分组不合法", "api.errors.folderNotFound", nil)
+			return
+		}
+		if folderID != nil && !h.folderExists(*folderID) {
+			fail(c, http.StatusBadRequest, "分组不存在", "api.errors.folderNotFound", nil)
+			return
+		}
+		currentSame := (feed.FolderID == nil && folderID == nil) ||
+			(feed.FolderID != nil && folderID != nil && *feed.FolderID == *folderID)
+		if !currentSame {
+			if folderID == nil {
+				updates["folder_id"] = nil
+			} else {
+				updates["folder_id"] = *folderID
+			}
+			updates["sort_order"] = h.nextSortOrder(folderID)
+		}
+	}
+
 	urlChanged := false
 	if json.URL != nil {
 		newURL := strings.TrimSpace(*json.URL)
@@ -137,7 +172,10 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 			}
 
 			var count int64
-			h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", discoveredURL, id).Count(&count)
+			if err := h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", discoveredURL, id).Count(&count).Error; err != nil {
+				fail(c, http.StatusInternalServerError, "保存失败", "api.errors.saveFailed", nil)
+				return
+			}
 			if count > 0 {
 				fail(c, http.StatusBadRequest, "该链接已被其他订阅使用", "api.errors.feedUrlInUse", nil)
 				return
@@ -147,6 +185,11 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 			updates["fail_count"] = 0
 			updates["is_failed"] = false
 			updates["last_error"] = ""
+			updates["suggested_url"] = ""
+			updates["etag"] = ""
+			updates["last_modified"] = ""
+			updates["final_url"] = ""
+			updates["next_fetch_at"] = time.Time{}
 			urlChanged = true
 		}
 	}
@@ -166,9 +209,47 @@ func (h *Handler) UpdateFeed(c *gin.Context) {
 	}
 
 	var fresh database.Feed
-	h.DB.First(&fresh, id)
+	if err := h.DB.First(&fresh, id).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "读取订阅失败", "api.errors.readFeedsFailed", nil)
+		return
+	}
 	fresh.DisplayTitle = fresh.ResolveDisplayTitle()
 	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "保存成功", "data": fresh}, "api.feed.updated", nil))
+}
+
+// parseFolderIDField 解析 folder_id 字段：null/空字符串/none/0 表示移到未分组，数字表示目标分组。
+func parseFolderIDField(raw json.RawMessage) (*uint, error) {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil, nil
+	}
+	if strings.HasPrefix(text, "\"") {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
+		value = strings.TrimSpace(value)
+		if value == "" || strings.EqualFold(value, "none") || strings.EqualFold(value, "null") {
+			return nil, nil
+		}
+		parsed, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		if parsed == 0 {
+			return nil, nil
+		}
+		id := uint(parsed)
+		return &id, nil
+	}
+	var id uint
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return nil, err
+	}
+	if id == 0 {
+		return nil, nil
+	}
+	return &id, nil
 }
 
 // nextSortOrder 计算某个分组下的下一个排序值
@@ -252,22 +333,45 @@ func (h *Handler) ApplyFeedSuggest(c *gin.Context) {
 
 	// 检查新 URL 是否与其他 feed 冲突
 	var count int64
-	h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", feed.SuggestedURL, id).Count(&count)
+	if err := h.DB.Model(&database.Feed{}).Where("url = ? AND id != ?", feed.SuggestedURL, id).Count(&count).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "保存失败", "api.errors.saveFailed", nil)
+		return
+	}
 	if count > 0 {
 		fail(c, http.StatusBadRequest, "该链接已被其他订阅使用", "api.errors.feedUrlInUse", nil)
 		return
 	}
+	newURL := feed.SuggestedURL
 
 	// 替换 URL 并重置状态
-	h.DB.Model(&feed).Updates(map[string]interface{}{
-		"url":           feed.SuggestedURL,
+	updates := map[string]interface{}{
+		"url":           newURL,
 		"suggested_url": "",
 		"fail_count":    0,
 		"is_failed":     false,
 		"last_error":    "",
-	})
-
-	go service.FetchAndSync(h.DB, &feed, h.fetchOptions())
+		"etag":          "",
+		"last_modified": "",
+		"final_url":     "",
+		"next_fetch_at": time.Time{},
+	}
+	if err := h.DB.Model(&feed).Where("id = ?", feed.ID).Updates(updates).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "保存失败", "api.errors.saveFailed", nil)
+		return
+	}
+	// 同步内存中的 URL，避免异步抓取仍然使用旧地址
+	feed.URL = newURL
+	feed.SuggestedURL = ""
+	feed.FailCount = 0
+	feed.IsFailed = false
+	feed.LastError = ""
+	feed.ETag = ""
+	feed.LastModified = ""
+	feed.FinalURL = ""
+	feed.NextFetchAt = time.Time{}
+	// 用独立副本交给异步抓取，避免与 handler 返回后的共享状态相互影响
+	targetFeed := feed
+	go service.FetchAndSync(h.DB, &targetFeed, h.fetchOptions())
 
 	c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "已替换为新的订阅链接"}, "api.feed.suggestApplied", nil))
 }
@@ -290,7 +394,10 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 
 	// 只保留真实存在的订阅
 	var ids []uint
-	h.DB.Model(&database.Feed{}).Where("id IN ?", json.IDs).Pluck("id", &ids)
+	if err := h.DB.Model(&database.Feed{}).Where("id IN ?", json.IDs).Pluck("id", &ids).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "读取订阅失败", "api.errors.readFeedsFailed", nil)
+		return
+	}
 	if len(ids) == 0 {
 		fail(c, http.StatusBadRequest, "所选订阅不存在", "api.errors.selectedFeedsNotFound", nil)
 		return
@@ -306,20 +413,36 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 
 	case "mark_read":
 		var total int64
-		h.DB.Model(&database.Article{}).Where("feed_id IN ? AND is_read = ?", ids, false).Count(&total)
-		if err := h.DB.Model(&database.Article{}).Where("feed_id IN ?", ids).Update("is_read", true).Error; err != nil {
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&database.Article{}).Where("feed_id IN ? AND is_read = ?", ids, false).Count(&total).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&database.Article{}).Where("feed_id IN ?", ids).Update("is_read", true).Error; err != nil {
+				return err
+			}
+			return tx.Model(&database.Feed{}).Where("id IN ?", ids).UpdateColumn("unread_count", 0).Error
+		})
+		if err != nil {
 			fail(c, http.StatusInternalServerError, "操作失败", "api.errors.operationFailed", nil)
 			return
 		}
-		h.DB.Model(&database.Feed{}).Where("id IN ?", ids).UpdateColumn("unread_count", 0)
 		c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "已标记为已读", "data": gin.H{"affected": total}}, "api.article.markedRead", map[string]any{"count": total}))
 
 	case "refresh":
 		var feeds []database.Feed
-		h.DB.Where("id IN ?", ids).Find(&feeds)
+		if err := h.DB.Where("id IN ?", ids).Find(&feeds).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "读取订阅失败", "api.errors.readFeedsFailed", nil)
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		summary := service.FetchAll(ctx, h.DB, feeds, h.fetchOptions())
+		opts := h.fetchOptions()
+		opts.IgnoreBackoff = true
+		summary := service.FetchAll(ctx, h.DB, feeds, opts)
+		if summary.AlreadyRunning {
+			fail(c, http.StatusConflict, "已有刷新任务在进行中，请稍后再试", "api.fetch.alreadyRunning", nil)
+			return
+		}
 		c.JSON(http.StatusOK, withMessage(gin.H{
 			"code":    200,
 			"message": "刷新完成",
@@ -337,12 +460,24 @@ func (h *Handler) BatchFeeds(c *gin.Context) {
 			folderID = &parsed
 		}
 		order := h.nextSortOrder(folderID)
-		for _, id := range ids {
-			h.DB.Model(&database.Feed{}).Where("id = ?", id).Updates(map[string]interface{}{
-				"folder_id":  folderID,
-				"sort_order": order,
-			})
-			order++
+		err := h.DB.Transaction(func(tx *gorm.DB) error {
+			for _, id := range ids {
+				updates := map[string]interface{}{"sort_order": order}
+				if folderID == nil {
+					updates["folder_id"] = nil
+				} else {
+					updates["folder_id"] = *folderID
+				}
+				if err := tx.Model(&database.Feed{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+					return err
+				}
+				order++
+			}
+			return nil
+		})
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "保存失败", "api.errors.saveFailed", nil)
+			return
 		}
 		c.JSON(http.StatusOK, withMessage(gin.H{"code": 200, "message": "已移动分组", "data": gin.H{"affected": len(ids)}}, "api.feed.moved", map[string]any{"count": len(ids)}))
 
@@ -395,20 +530,24 @@ func (h *Handler) ReorderFeeds(c *gin.Context) {
 
 // feedStatus 状态面板里的单个订阅源信息
 type feedStatus struct {
-	ID             uint       `json:"id"`
-	DisplayTitle   string     `json:"display_title"`
-	URL            string     `json:"url"`
-	FolderID       *uint      `json:"folder_id"`
-	FolderName     string     `json:"folder_name"`
-	LastFetch      *time.Time `json:"last_fetch"`
-	LastDurationMs int64      `json:"last_duration_ms"`
-	FailCount      int        `json:"fail_count"`
-	IsFailed       bool       `json:"is_failed"`
-	LastError      string     `json:"last_error"`
-	SuggestedURL   string     `json:"suggested_url"`
-	UnreadCount    int        `json:"unread_count"`
-	ArticleCount   int        `json:"article_count"`
-	StarredCount   int        `json:"starred_count"`
+	ID               uint       `json:"id"`
+	DisplayTitle     string     `json:"display_title"`
+	URL              string     `json:"url"`
+	FinalURL         string     `json:"final_url"`
+	FolderID         *uint      `json:"folder_id"`
+	FolderName       string     `json:"folder_name"`
+	LastFetch        *time.Time `json:"last_fetch"`
+	LastFetchAttempt *time.Time `json:"last_fetch_attempt"`
+	NextFetchAt      *time.Time `json:"next_fetch_at"`
+	Fetching         bool       `json:"fetching"`
+	LastDurationMs   int64      `json:"last_duration_ms"`
+	FailCount        int        `json:"fail_count"`
+	IsFailed         bool       `json:"is_failed"`
+	LastError        string     `json:"last_error"`
+	SuggestedURL     string     `json:"suggested_url"`
+	UnreadCount      int        `json:"unread_count"`
+	ArticleCount     int        `json:"article_count"`
+	StarredCount     int        `json:"starred_count"`
 }
 
 // GetFeedStatus 抓取状态 / 诊断面板数据
@@ -439,18 +578,21 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 	folderNames := h.folderNameMap()
 
 	statuses := make([]feedStatus, 0, len(feeds))
+	fetching := service.FetchingFeedIDs()
 	var totalUnread, totalArticles, totalStarred, failedFeeds int
 	for _, f := range feeds {
 		item := feedStatus{
 			ID:             f.ID,
 			DisplayTitle:   f.ResolveDisplayTitle(),
 			URL:            f.URL,
+			FinalURL:       f.FinalURL,
 			FolderID:       f.FolderID,
 			LastDurationMs: f.LastDurationMs,
 			FailCount:      f.FailCount,
 			IsFailed:       f.IsFailed,
 			LastError:      f.LastError,
 			SuggestedURL:   f.SuggestedURL,
+			Fetching:       fetching[f.ID],
 		}
 		if f.FolderID != nil {
 			item.FolderName = folderNames[*f.FolderID]
@@ -459,15 +601,18 @@ func (h *Handler) GetFeedStatus(c *gin.Context) {
 			lastFetch := f.LastFetch
 			item.LastFetch = &lastFetch
 		}
+		if !f.LastFetchAttempt.IsZero() {
+			lastAttempt := f.LastFetchAttempt
+			item.LastFetchAttempt = &lastAttempt
+		}
+		if !f.NextFetchAt.IsZero() {
+			nextFetch := f.NextFetchAt
+			item.NextFetchAt = &nextFetch
+		}
 		if idx, ok := statMap[f.ID]; ok {
 			item.ArticleCount = stats[idx].ArticleCount
 			item.UnreadCount = stats[idx].UnreadCount
 			item.StarredCount = stats[idx].StarredCount
-		}
-
-		// 顺带纠正可能漂移的未读计数
-		if item.UnreadCount != f.UnreadCount {
-			h.DB.Model(&database.Feed{}).Where("id = ?", f.ID).UpdateColumn("unread_count", item.UnreadCount)
 		}
 
 		totalUnread += item.UnreadCount
@@ -519,7 +664,13 @@ func (h *Handler) ManualFetch(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	summary := service.FetchAll(ctx, h.DB, feeds, h.fetchOptions())
+	opts := h.fetchOptions()
+	opts.IgnoreBackoff = true
+	summary := service.FetchAll(ctx, h.DB, feeds, opts)
+	if summary.AlreadyRunning {
+		fail(c, http.StatusConflict, "已有刷新任务在进行中，请稍后再试", "api.fetch.alreadyRunning", nil)
+		return
+	}
 	message := "更新完成"
 	key := "api.fetch.completed"
 	if summary.TimedOut {
@@ -542,13 +693,47 @@ func (h *Handler) ManualFetch(c *gin.Context) {
 // ManualCleanup 手动清理历史文章（默认使用设置里的保留天数与范围）
 func (h *Handler) ManualCleanup(c *gin.Context) {
 	current := h.currentSettings()
-	days := queryInt(c, "days", current.RetentionDays)
-	scope := strings.TrimSpace(c.DefaultQuery("scope", current.RetentionScope))
+	days := current.RetentionDays
+	if raw, ok := c.GetQuery("days"); ok {
+		parsed, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || parsed < 0 || parsed > settings.MaxRetentionDays {
+			fail(c, http.StatusBadRequest, "保留天数不合法", "api.errors.retentionDaysOutOfRange", map[string]any{"max": settings.MaxRetentionDays})
+			return
+		}
+		days = parsed
+	}
+	scope := current.RetentionScope
+	if raw, ok := c.GetQuery("scope"); ok {
+		value := strings.ToLower(strings.TrimSpace(raw))
+		if value != settings.ScopeRead && value != settings.ScopeAll {
+			fail(c, http.StatusBadRequest, "保留范围不合法", "api.errors.invalidRetentionScope", map[string]any{"read": settings.ScopeRead, "all": settings.ScopeAll})
+			return
+		}
+		scope = value
+	}
+	vacuum := false
+	if raw, ok := c.GetQuery("vacuum"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			fail(c, http.StatusBadRequest, "vacuum 参数不合法", "api.errors.invalidRequest", nil)
+			return
+		}
+		vacuum = parsed
+	}
 
 	deleted, err := service.CleanupOldArticles(h.DB, days, scope)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "清理失败: "+err.Error(), "api.errors.cleanupFailed", map[string]any{"detail": err.Error()})
 		return
+	}
+
+	vacuumed := false
+	if vacuum && deleted > 0 {
+		if err := service.VacuumDatabase(h.DB); err != nil {
+			utils.Warnf("[Cleanup] VACUUM 失败（可忽略）: %v", err)
+		} else {
+			vacuumed = true
+		}
 	}
 
 	message := "没有需要清理的文章"
@@ -562,7 +747,7 @@ func (h *Handler) ManualCleanup(c *gin.Context) {
 	c.JSON(http.StatusOK, withMessage(gin.H{
 		"code":    200,
 		"message": message,
-		"data":    gin.H{"deleted": deleted, "retention_days": days, "scope": scope},
+		"data":    gin.H{"deleted": deleted, "retention_days": days, "scope": scope, "vacuumed": vacuumed},
 	}, key, params))
 }
 
