@@ -32,11 +32,12 @@ RUN test -f dist/index.html || { \
     }
 
 ARG VERSION=dev
+ARG COMMIT=unknown
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -trimpath \
-    -ldflags "-s -w" \
+    -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
     -o /out/rss-tracker .
 
 # Runtime stage. ca-certificates and tzdata are needed for outbound HTTPS and
@@ -77,6 +78,6 @@ ENV DB_PATH=/data/rss.db \
     STATIC_PATH=/app/dist
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["wget", "-q", "--spider", "http://127.0.0.1:14080/"]
+    CMD ["wget", "-q", "--spider", "http://127.0.0.1:14080/api/health"]
 
 ENTRYPOINT ["/usr/local/bin/rss-tracker"]

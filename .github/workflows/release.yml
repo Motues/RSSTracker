@@ -118,6 +118,8 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || github.sha }}
+          COMMIT: ${{ github.sha }}
         run: |
           cd backend
           mkdir -p release/dist
@@ -135,7 +137,7 @@ jobs:
             BINARY="${BINARY}.exe"
           fi
           CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-            go build -trimpath -ldflags="-s -w" -o "release/${BINARY}" .
+            go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o "release/${BINARY}" .
           cd release
           PKG_NAME="RSS-Tracker-${GOOS}-${GOARCH}"
           if [ "$GOOS" = "windows" ]; then
@@ -241,6 +243,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version || github.sha }}
+            COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=release
           cache-to: type=gha,scope=release,mode=max
           provenance: true
