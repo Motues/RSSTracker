@@ -21,10 +21,16 @@ type Scheduler struct {
 	store           *settings.Store
 	cron            *cron.Cron
 	cleanupInterval time.Duration
+	jobs            *service.JobManager
 
 	mu           sync.Mutex
 	fetchEntryID cron.EntryID
 	started      bool
+}
+
+// SetJobManager 注入异步任务管理器，让定时抓取也出现在任务进度面板中。
+func (s *Scheduler) SetJobManager(jobs *service.JobManager) {
+	s.jobs = jobs
 }
 
 // NewScheduler 创建调度器（cleanupIntervalMinutes <= 0 时清理任务按 12 小时执行）
@@ -44,7 +50,8 @@ func NewScheduler(db *gorm.DB, store *settings.Store, cleanupIntervalMinutes int
 func (s *Scheduler) Start() error {
 	current := s.store.Get()
 
-	entryID, err := s.cron.AddFunc(current.FetchInterval, s.runFetch)
+	// 每分钟检查一次是否有到期订阅；每个订阅按自身覆盖间隔或全局抓取间隔判断是否到期。
+	entryID, err := s.cron.AddFunc("@every 1m", s.runFetch)
 	if err != nil {
 		return fmt.Errorf("注册抓取任务失败: %w", err)
 	}
@@ -58,7 +65,7 @@ func (s *Scheduler) Start() error {
 
 	s.cron.Start()
 	s.started = true
-	utils.Infof("[Cron] 定时任务已启动（抓取间隔 %s，清理间隔 %s，保留 %d 天，范围 %s，并发 %d）",
+	utils.Infof("[Cron] 定时任务已启动（默认抓取间隔 %s，按分钟检查到期订阅，清理间隔 %s，保留 %d 天，范围 %s，并发 %d）",
 		current.FetchInterval, s.cleanupInterval, current.RetentionDays, current.RetentionScope, current.FetchConcurrency)
 
 	// 启动时先清理一次，避免长期未重启导致数据堆积
@@ -76,22 +83,6 @@ func (s *Scheduler) UpdateFetchInterval(interval string) error {
 	if err != nil {
 		return err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !s.started {
-		return nil
-	}
-
-	if s.fetchEntryID != 0 {
-		s.cron.Remove(s.fetchEntryID)
-	}
-	entryID, err := s.cron.AddFunc(spec, s.runFetch)
-	if err != nil {
-		return fmt.Errorf("重排抓取任务失败: %w", err)
-	}
-	s.fetchEntryID = entryID
 	utils.Infof("[Cron] 抓取间隔已更新为 %s", spec)
 	return nil
 }
@@ -110,24 +101,41 @@ func (s *Scheduler) Stop() {
 	}
 }
 
-// runFetch 执行一轮抓取，参数每次执行时从设置里读
+// runFetch 每分钟检查到期订阅并触发一轮抓取，参数每次执行时从设置里读。
 func (s *Scheduler) runFetch() {
 	current := s.store.Get()
 
-	utils.Infof("[Cron] 开始定时抓取订阅源（并发 %d）...", current.FetchConcurrency)
 	var feeds []database.Feed
 	if err := s.db.Find(&feeds).Error; err != nil {
 		utils.Errorf("[Cron] 读取订阅源失败: %v", err)
+		return
+	}
+	due := service.SelectDueFeeds(feeds, current.FetchInterval, time.Now().UTC())
+	if len(due) == 0 {
+		return
+	}
+
+	utils.Infof("[Cron] 开始定时抓取 %d 个到期订阅源（并发 %d）...", len(due), current.FetchConcurrency)
+	opts := service.FetchOptions{
+		Concurrency:     current.FetchConcurrency,
+		RetentionDays:   current.RetentionDays,
+		DefaultInterval: current.FetchInterval,
+	}
+	if s.jobs != nil {
+		if _, err := s.jobs.Start(due, opts, 30*time.Minute); err != nil {
+			if err == service.ErrFetchAlreadyRunning {
+				utils.Warnf("[Cron] 已有刷新任务在进行中，跳过本轮定时抓取")
+			} else {
+				utils.Errorf("[Cron] 启动定时抓取任务失败: %v", err)
+			}
+		}
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
-	summary := service.FetchAll(ctx, s.db, feeds, service.FetchOptions{
-		Concurrency:   current.FetchConcurrency,
-		RetentionDays: current.RetentionDays,
-	})
+	summary := service.FetchAll(ctx, s.db, due, opts)
 	if summary.AlreadyRunning {
 		utils.Warnf("[Cron] 已有刷新任务在进行中，跳过本轮定时抓取")
 		return
@@ -144,10 +152,7 @@ func (s *Scheduler) runCleanup() {
 	}
 
 	current := s.store.Get()
-	if current.RetentionDays <= 0 {
-		return
-	}
-	if _, err := service.CleanupOldArticles(s.db, current.RetentionDays, current.RetentionScope); err != nil {
+	if _, err := service.CleanupWithPolicies(s.db, current.RetentionDays, current.RetentionScope); err != nil {
 		utils.Errorf("[Cron] 清理历史文章失败: %v", err)
 	}
 }

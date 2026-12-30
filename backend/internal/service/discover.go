@@ -330,21 +330,27 @@ func parseAttrs(tag string) map[string]string {
 
 // ScanFeedAlternatives 在 feed 失效时自动探测替代链接，找到后写入 suggested_url
 func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if _, err := RescanFeedAlternatives(ctx, db, feedID, originalURL); err != nil {
+		utils.Warnf("[Scan] feed#%d 扫描替代链接失败: %v", feedID, err)
+	}
+}
+
+// RescanFeedAlternatives 同步探测替代链接并写入 suggested_url，返回找到的链接（未找到时为空）。
+func RescanFeedAlternatives(ctx context.Context, db *gorm.DB, feedID uint, originalURL string) (string, error) {
 	utils.Infof("[Scan] 开始为 feed#%d 扫描替代链接: %s", feedID, originalURL)
 
 	target, err := NormalizeFeedURL(originalURL)
 	if err != nil {
 		utils.Warnf("[Scan] URL 解析失败: %v", err)
-		return
+		return "", nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
 
 	candidates, err := feedCandidates(ctx, target)
 	if err != nil {
 		utils.Warnf("[Scan] feed#%d 收集候选链接失败: %v", feedID, err)
-		return
+		return "", nil
 	}
 
 	for _, candidate := range candidates {
@@ -361,10 +367,12 @@ func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
 			utils.Infof("[Scan] feed#%d 找到替代链接: %s", feedID, candidate)
 			if err := db.Model(&database.Feed{}).Where("id = ?", feedID).Update("suggested_url", candidate).Error; err != nil {
 				utils.Errorf("[Scan] feed#%d 保存替代链接失败: %v", feedID, err)
+				return "", err
 			}
-			return
+			return candidate, nil
 		}
 	}
 
 	utils.Infof("[Scan] feed#%d 未找到替代链接", feedID)
+	return "", nil
 }

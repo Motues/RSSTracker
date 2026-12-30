@@ -158,5 +158,8 @@ func guardRedirects(req *http.Request, via []*http.Request) error {
 	if err := validateOutboundURL(req.Context(), req.URL.String()); err != nil {
 		return err
 	}
+	if tracker := redirectTrackerFromContext(req.Context()); tracker != nil {
+		tracker.add(req.URL.String())
+	}
 	return nil
 }

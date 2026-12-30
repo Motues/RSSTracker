@@ -226,6 +226,20 @@ func everyDuration(spec string) (time.Duration, bool) {
 	return duration, true
 }
 
+// NextRun 返回某个合法抓取间隔在 after 之后的下一次触发时间。
+// 支持 "@every 8h"、简写 8h 与标准 5 段 cron 表达式。
+func NextRun(interval string, after time.Time) (time.Time, error) {
+	spec, err := NormalizeInterval(interval)
+	if err != nil {
+		return time.Time{}, err
+	}
+	schedule, err := cron.ParseStandard(spec)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return schedule.Next(after), nil
+}
+
 func normalizeScope(value string) string {
 	if strings.EqualFold(strings.TrimSpace(value), ScopeAll) {
 		return ScopeAll

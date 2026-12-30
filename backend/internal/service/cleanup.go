@@ -34,7 +34,7 @@ func CleanupOldArticles(db *gorm.DB, retentionDays int, scope string) (int64, er
 
 	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays)
 
-	deleted, err := deleteExpiredArticles(db, cutoff, scope)
+	deleted, err := deleteExpiredArticles(db, cutoff, scope, nil)
 	if err != nil {
 		return deleted, err
 	}
@@ -55,6 +55,46 @@ func CleanupOldArticles(db *gorm.DB, retentionDays int, scope string) (int64, er
 	return deleted, nil
 }
 
+// CleanupWithPolicies 按订阅级别的保留策略清理文章：
+// 每个订阅优先使用自身的 retention_days 覆盖值，未设置时使用 defaultDays；
+// 有效保留天数为 0 表示该订阅永不自动清理。
+func CleanupWithPolicies(db *gorm.DB, defaultDays int, scope string) (int64, error) {
+	if scope != settings.ScopeAll {
+		scope = settings.ScopeRead
+	}
+
+	var feeds []database.Feed
+	if err := db.Select("id", "retention_days").Find(&feeds).Error; err != nil {
+		return 0, err
+	}
+
+	now := time.Now().UTC()
+	var total int64
+	for _, feed := range feeds {
+		days := defaultDays
+		if feed.RetentionDays != nil {
+			days = *feed.RetentionDays
+		}
+		if days <= 0 {
+			continue
+		}
+		cutoff := now.AddDate(0, 0, -days)
+		deleted, err := deleteExpiredArticles(db, cutoff, scope, &feed.ID)
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		// 回收该订阅名下已超过其保留期的墓碑
+		if res := db.Where("feed_id = ? AND removed_at < ?", feed.ID, cutoff).Delete(&database.ArticleTombstone{}); res.Error != nil {
+			utils.Warnf("[Cleanup] 回收 feed#%d 过期墓碑失败（可忽略）: %v", feed.ID, res.Error)
+		}
+	}
+	if total > 0 {
+		utils.Infof("[Cleanup] 按订阅策略清理完成，共清理 %d 篇文章（范围 %s）", total, scope)
+	}
+	return total, nil
+}
+
 // VacuumDatabase 回收 SQLite 磁盘空间（手动维护或用户显式请求时执行）。
 func VacuumDatabase(db *gorm.DB) error {
 	return db.Exec("VACUUM").Error
@@ -65,13 +105,13 @@ func VacuumDatabase(db *gorm.DB) error {
 func RecalibrateUnreadCounts(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		return tx.Exec(`UPDATE feeds SET unread_count = (
-			SELECT COUNT(*) FROM articles WHERE articles.feed_id = feeds.id AND articles.is_read = 0
+			SELECT COUNT(*) FROM articles WHERE articles.feed_id = feeds.id AND articles.is_read = 0 AND articles.is_ignored = 0
 		)`).Error
 	})
 }
 
 // deleteExpiredArticles 分批删除超期文章并写入墓碑
-func deleteExpiredArticles(db *gorm.DB, cutoff time.Time, scope string) (int64, error) {
+func deleteExpiredArticles(db *gorm.DB, cutoff time.Time, scope string, feedID *uint) (int64, error) {
 	var total int64
 	removedAt := time.Now().UTC()
 
@@ -80,6 +120,9 @@ func deleteExpiredArticles(db *gorm.DB, cutoff time.Time, scope string) (int64, 
 		query := db.Model(&database.Article{}).
 			Select("id, feed_id, guid, is_read").
 			Where("pub_date < ? AND is_starred = ?", cutoff, false)
+		if feedID != nil {
+			query = query.Where("feed_id = ?", *feedID)
+		}
 		if scope != settings.ScopeAll {
 			query = query.Where("is_read = ?", true)
 		}
