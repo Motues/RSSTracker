@@ -73,6 +73,14 @@
             </div>
           </div>
         </form>
+
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/70 pt-3 dark:border-neutral-800">
+          <p class="text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">{{ $t('settings.account.logoutAllHint') }}</p>
+          <button type="button" :disabled="loggingOutAll" @click="emit('logout-all')"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:bg-neutral-900 dark:text-red-300 dark:hover:bg-red-500/10">
+            <i :class="['ph', loggingOutAll ? 'ph-spinner animate-spin' : 'ph-sign-out']"></i>{{ $t('settings.account.logoutAll') }}
+          </button>
+        </div>
       </section>
 
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -220,6 +228,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
 import LocaleSwitcher from './LocaleSwitcher.vue'
 import { t } from '../i18n'
+import { validateSettingsForm } from '../utils/settingsValidation'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -227,10 +236,11 @@ const props = defineProps({
   cleaning: { type: Boolean, default: false },
   accountSaving: { type: Boolean, default: false },
   accountUpdated: { type: Number, default: 0 },
+  loggingOutAll: { type: Boolean, default: false },
   data: { type: Object, default: null },
 })
 
-const emit = defineEmits(['close', 'save', 'cleanup', 'save-account'])
+const emit = defineEmits(['close', 'save', 'cleanup', 'save-account', 'logout-all'])
 
 const MIN_PASSWORD_LENGTH = 8
 const MAX_PASSWORD_LENGTH = 128
@@ -317,6 +327,7 @@ const filled = ref(false)
 watch([() => props.open, () => props.data], ([open, data]) => {
   if (!open) {
     filled.value = false
+    error.value = ''
     return
   }
   if (!filled.value && data) {
@@ -342,26 +353,13 @@ watch(() => props.accountUpdated, () => fillAccount(props.data?.account))
 const restoreDefaults = () => fill(props.data?.defaults)
 
 const save = () => {
-  const next = {
-    retention_days: Number(form.retention_days) || 0,
-    retention_scope: form.retention_scope,
-    fetch_concurrency: Number(form.fetch_concurrency) || limits.value.min_concurrency,
-    fetch_interval: String(form.fetch_interval || '').trim(),
-  }
   error.value = ''
-  if (next.retention_days < 0 || next.retention_days > limits.value.max_retention_days) {
-    error.value = t('settings.validation.retentionRange', { max: limits.value.max_retention_days })
+  const result = validateSettingsForm(form, limits.value)
+  if (!result.ok) {
+    error.value = t(result.key, result.params || {})
     return
   }
-  if (next.fetch_concurrency < limits.value.min_concurrency || next.fetch_concurrency > limits.value.max_concurrency) {
-    error.value = t('settings.validation.concurrencyRange', { min: limits.value.min_concurrency, max: limits.value.max_concurrency })
-    return
-  }
-  if (!next.fetch_interval) {
-    error.value = t('settings.validation.intervalRequired')
-    return
-  }
-  emit('save', next)
+  emit('save', result.value)
 }
 
 const submitAccount = () => {

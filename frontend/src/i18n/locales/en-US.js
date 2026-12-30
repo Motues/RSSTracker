@@ -185,6 +185,11 @@ export default {
         message: 'Sign out of the current account?',
         confirm: 'Sign out',
       },
+      logoutAll: {
+        title: 'Sign out all devices',
+        message: 'This signs out every signed-in session, including this device. You will need to sign in again. Continue?',
+        confirm: 'Sign out all',
+      },
     },
   },
   toast: {
@@ -220,6 +225,7 @@ export default {
     opmlExported: 'OPML exported',
     exportFailed: 'Failed to export',
     folderDeleted: 'Folder deleted',
+    logoutAllFailed: 'Failed to sign out all devices',
   },
   folderModal: {
     createTitle: 'New folder',
@@ -267,7 +273,8 @@ export default {
         one: '1 article',
         other: '{count} articles',
       },
-      truncated: 'Grouped view shows up to {limit} articles; {remaining} more are hidden. Switch back to the normal view or narrow the filters.',
+      loadMore: 'Load more ({loaded} of {total} loaded)',
+      loadingMore: 'Loading…',
       previous: 'Previous',
       next: 'Next',
       pageInfo: 'Page {page}',
@@ -316,6 +323,8 @@ export default {
       passwordMismatch: 'The new passwords do not match',
       passwordLength: 'Password must be between {min} and {max} characters',
       noChanges: 'No username or password change',
+      logoutAll: 'Sign out all devices',
+      logoutAllHint: 'Invalidates sessions on all signed-in devices, including this one',
     },
     retention: {
       title: 'Article retention',
@@ -364,7 +373,11 @@ export default {
     },
     validation: {
       retentionRange: 'Retention days must be between 0 and {max}',
+      retentionRequired: 'Enter retention days (0 disables auto-cleanup)',
+      retentionInteger: 'Retention days must be a whole number',
       concurrencyRange: 'Concurrency must be between {min} and {max}',
+      concurrencyRequired: 'Enter fetch concurrency',
+      concurrencyInteger: 'Concurrency must be a whole number',
       intervalRequired: 'Fetch interval is required, e.g. 8h',
     },
     retentionPreset: {
@@ -441,6 +454,9 @@ export default {
     refreshing: 'Refreshing all feeds, please wait…',
     dataNote: 'Based on the latest fetch results',
     failedTooltip: 'Repeated fetch failures',
+    fetching: 'Fetching',
+    finalUrl: 'Final URL: ',
+    nextFetch: 'Next fetch: {time}',
   },
   errors: {
     operationFailed: 'Operation failed',
@@ -462,6 +478,7 @@ export default {
     },
     account: {
       updated: 'Account updated',
+      loggedOutAll: 'Signed out of all devices',
     },
     errors: {
       routeNotFound: 'API route not found',
@@ -524,6 +541,8 @@ export default {
       intervalRequired: 'Fetch interval is required',
       invalidInterval: 'Invalid fetch interval. Examples: 30m, 8h, @every 8h',
       intervalTooShort: 'Fetch interval cannot be shorter than {min} min',
+      privateNetworkBlocked: 'Access to private or local network addresses was blocked for security',
+      fileTooLarge: 'File is too large; the maximum allowed size is {max_mb} MB',
     },
     feed: {
       added: 'Feed added',
@@ -558,6 +577,7 @@ export default {
         other: ' ({count} expired or deleted articles skipped)',
       },
       noFeeds: 'No feeds',
+      alreadyRunning: 'A refresh is already running; try again later',
     },
     cleanup: {
       none: 'No articles to clean up',
@@ -574,7 +594,7 @@ export default {
       orderSaved: 'Order saved',
     },
     opml: {
-      imported: 'Import complete: {imported} added, {skipped} skipped (already exist), folders created: {new_folders}',
+      imported: 'Import complete: {imported} added, {skipped} skipped (already exist or invalid), folders created: {new_folders}',
     },
     settings: {
       saved: 'Settings saved',

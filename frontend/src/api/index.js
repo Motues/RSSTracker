@@ -50,7 +50,7 @@ const FETCH_TIMEOUT = 240000
 
 export const feedsApi = {
   list: () => api.get('/api/feeds'),
-  status: () => api.get('/api/feeds/status'),
+  status: (config) => api.get('/api/feeds/status', config),
   add: (url) => api.post('/api/feeds', { url }, { timeout: 120000 }),
   update: (id, payload) => api.put(`/api/feeds/${id}`, payload, { timeout: 120000 }),
   remove: (id) => api.delete(`/api/feeds/${id}`),
@@ -65,6 +65,11 @@ export const feedsApi = {
     }),
 }
 
+// 侧边栏初始化/轮询用：一次请求同时返回 feeds 与 folders
+export const overviewApi = {
+  get: (config) => api.get('/api/overview', config),
+}
+
 export const foldersApi = {
   list: () => api.get('/api/folders'),
   create: (name) => api.post('/api/folders', { name }),
@@ -75,7 +80,7 @@ export const foldersApi = {
 }
 
 export const articlesApi = {
-  list: (params) => api.get('/api/articles', { params }),
+  list: (params, config = {}) => api.get('/api/articles', { ...config, params }),
   markRead: (id) => api.patch(`/api/articles/${id}/read`),
   markUnread: (id) => api.patch(`/api/articles/${id}/unread`),
   star: (id) => api.patch(`/api/articles/${id}/star`),
@@ -85,7 +90,9 @@ export const articlesApi = {
 
 export const maintenanceApi = {
   fetchAll: () => api.get('/api/fetch', { timeout: FETCH_TIMEOUT }),
-  cleanup: (days, scope) => api.post('/api/maintenance/cleanup', null, { params: { days, scope } }),
+  cleanup: (days, scope, vacuum = false) => api.post('/api/maintenance/cleanup', null, {
+    params: vacuum ? { days, scope, vacuum: 'true' } : { days, scope },
+  }),
 }
 
 export const settingsApi = {
@@ -96,6 +103,7 @@ export const settingsApi = {
 export const accountApi = {
   get: () => api.get('/api/account'),
   update: (payload) => api.put('/api/account', payload),
+  logoutAll: () => api.post('/api/account/logout-all'),
 }
 
 // 导出 OPML 需要带 Token，因此用 fetch 拿 Blob 再触发下载

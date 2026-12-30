@@ -53,14 +53,28 @@ export const formatCount = n => {
   return String(n)
 }
 
-// 触发一次不带 Referer 的新标签页跳转
+// 只允许 http/https 外链，避免 javascript: / data: 等协议被执行
+export const isSafeExternalUrl = url => {
+  if (typeof url !== 'string') return false
+  const trimmed = url.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch (e) {
+    return false
+  }
+}
+
+// 触发一次不带 Referer 的新标签页跳转；非法协议不跳转
 export const openExternal = url => {
-  if (!url) return
+  if (!isSafeExternalUrl(url)) return false
   const a = document.createElement('a')
-  a.href = url
+  a.href = url.trim()
   a.target = '_blank'
   a.rel = 'noreferrer noopener'
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
+  return true
 }

@@ -161,6 +161,11 @@ export default {
         message: '确定要退出当前账号吗？',
         confirm: '退出',
       },
+      logoutAll: {
+        title: '退出所有设备',
+        message: '将退出所有已登录设备上的会话（包括当前设备），之后需要重新登录。确定继续？',
+        confirm: '全部退出',
+      },
     },
   },
   toast: {
@@ -193,6 +198,7 @@ export default {
     opmlExported: '已导出 OPML',
     exportFailed: '导出失败',
     folderDeleted: '分组已删除',
+    logoutAllFailed: '退出所有设备失败',
   },
   folderModal: {
     createTitle: '新建分组',
@@ -237,7 +243,8 @@ export default {
     markUnreadTooltip: '标记为未读 (m)',
     list: {
       groupCount: '{count} 篇',
-      truncated: '分组视图最多展示 {limit} 篇，剩余 {remaining} 篇请切回普通视图或缩小筛选范围',
+      loadMore: '加载更多（已加载 {loaded} / {total} 篇）',
+      loadingMore: '加载中…',
       previous: '上一页',
       next: '下一页',
       pageInfo: '第 {page} 页',
@@ -283,6 +290,8 @@ export default {
       passwordMismatch: '两次输入的新密码不一致',
       passwordLength: '密码长度需要在 {min} 到 {max} 位之间',
       noChanges: '用户名和新密码都没有变化',
+      logoutAll: '退出所有设备',
+      logoutAllHint: '使所有已登录设备上的会话失效，当前设备也需要重新登录',
     },
     retention: {
       title: '历史文章保留',
@@ -331,7 +340,11 @@ export default {
     },
     validation: {
       retentionRange: '保留天数需要在 0 到 {max} 之间',
+      retentionRequired: '请填写保留天数（0 表示不自动清理）',
+      retentionInteger: '保留天数必须是整数',
       concurrencyRange: '并发数需要在 {min} 到 {max} 之间',
+      concurrencyRequired: '请填写抓取并发数',
+      concurrencyInteger: '抓取并发数必须是整数',
       intervalRequired: '抓取间隔不能为空，例如 8h',
     },
     retentionPreset: {
@@ -396,6 +409,9 @@ export default {
     refreshing: '正在刷新全部订阅，请稍候…',
     dataNote: '状态数据来自最近一次抓取结果',
     failedTooltip: '连续抓取失败',
+    fetching: '刷新中',
+    finalUrl: '最终地址：',
+    nextFetch: '下次抓取：{time}',
   },
   errors: {
     operationFailed: '操作失败',
@@ -411,6 +427,7 @@ export default {
     },
     account: {
       updated: '账号已更新',
+      loggedOutAll: '已退出所有设备',
     },
     errors: {
       routeNotFound: '接口不存在',
@@ -473,6 +490,8 @@ export default {
       intervalRequired: '抓取间隔不能为空',
       invalidInterval: '抓取间隔格式不正确，示例：30m、8h、@every 8h',
       intervalTooShort: '抓取间隔不能小于 {min} 分钟',
+      privateNetworkBlocked: '出于安全考虑，已拒绝访问私有或本地网络地址',
+      fileTooLarge: '文件过大，最大允许 {max_mb} MB',
     },
     feed: {
       added: '订阅添加成功',
@@ -498,6 +517,7 @@ export default {
       timedOut: '更新超时；成功 {succeeded}，失败 {failed}，新增 {new_articles} 篇',
       skipped: '（跳过 {count} 篇超期或已删除的文章）',
       noFeeds: '暂无订阅源',
+      alreadyRunning: '已有刷新任务正在进行，请稍后再试',
     },
     cleanup: {
       none: '没有需要清理的文章',
@@ -511,7 +531,7 @@ export default {
       orderSaved: '顺序已保存',
     },
     opml: {
-      imported: '导入完成：新增 {imported} 个，跳过 {skipped} 个（已存在），新建分组 {new_folders} 个',
+      imported: '导入完成：新增 {imported} 个，跳过 {skipped} 个（已存在或链接无效），新建分组 {new_folders} 个',
     },
     settings: {
       saved: '设置已保存',

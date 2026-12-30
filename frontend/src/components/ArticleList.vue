@@ -24,15 +24,20 @@
           <ArticleCard v-for="item in group.items" :key="item.article.id"
                        :article="item.article" :view-mode="viewMode" :show-feed="false"
                        :selected="selectedId === item.article.id"
-                       :data-article-index="item.index"
+                       :index="item.index"
                        @opened="emit('opened', $event)"
                        @star="emit('star', $event)"
                        @toggle-read="emit('toggle-read', $event)" />
         </div>
       </section>
-      <p v-if="truncated" class="text-center text-xs text-gray-400 pb-6">
-        {{ $t('article.list.truncated', { limit, remaining: total - articles.length }) }}
-      </p>
+      <div v-if="hasMore" class="flex justify-center mt-6 pb-6">
+        <button type="button" :disabled="loading" @click="emit('load-more')"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border bg-white dark:bg-neutral-900
+                       border-gray-300 dark:border-neutral-700 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-neutral-800">
+          <i :class="['ph', loading ? 'ph-spinner animate-spin' : 'ph-arrow-down']"></i>
+          {{ loading ? $t('article.list.loadingMore') : $t('article.list.loadMore', { loaded: articles.length, total }) }}
+        </button>
+      </div>
     </div>
 
     <!-- 普通列表 -->
@@ -40,7 +45,7 @@
       <ArticleCard v-for="(article, index) in articles" :key="article.id"
                    :article="article" :view-mode="viewMode"
                    :selected="selectedId === article.id"
-                   :data-article-index="index"
+                   :index="index"
                    @opened="emit('opened', $event)"
                    @star="emit('star', $event)"
                    @toggle-read="emit('toggle-read', $event)" />
@@ -84,10 +89,9 @@ const props = defineProps({
   hasMore: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
   selectedId: { type: Number, default: null },
-  limit: { type: Number, default: 300 },
 })
 
-const emit = defineEmits(['opened', 'star', 'toggle-read', 'change-page'])
+const emit = defineEmits(['opened', 'star', 'toggle-read', 'change-page', 'load-more'])
 
 const listGap = computed(() => (props.viewMode === 'card' ? 'grid grid-cols-1 gap-3 md:gap-4 max-w-4xl mx-auto' : 'grid grid-cols-1 gap-2 max-w-4xl mx-auto'))
 
@@ -103,8 +107,6 @@ const groups = computed(() => {
   })
   return Array.from(map.values())
 })
-
-const truncated = computed(() => props.grouped && props.total > props.articles.length)
 
 const rangeLabel = computed(() => {
   const key = { today: 'timeRange.today', '3d': 'timeRange.3d', '7d': 'timeRange.7d' }[props.timeRange]

@@ -92,12 +92,12 @@
                      :page="prefs.page"
                      :has-more="hasMore"
                      :total="total"
-                     :limit="GROUPED_LIMIT"
                      :selected-id="selectedArticle ? selectedArticle.id : null"
                      @opened="onArticleOpened"
                      @star="toggleStar"
                      @toggle-read="toggleRead"
-                     @change-page="changePage" />
+                     @change-page="changePage"
+                     @load-more="loadMoreGrouped" />
       </div>
     </main>
 
@@ -112,7 +112,7 @@
                        :loading="folderSaving"
                        @close="showFolderModal = false" @submit="saveFolder" />
 
-    <StatusPanel :open="showStatusPanel" :loading="statusLoading" :refreshing="refreshing" :data="statusData"
+    <StatusPanel :open="showStatusPanel" :loading="statusLoading" :refreshing="refreshing" :cleaning="cleaning" :data="statusData"
                  @close="showStatusPanel = false"
                  @refresh-all="refreshAll"
                  @refresh-feed="refreshFeed"
@@ -124,22 +124,26 @@
 
     <SettingsModal :open="showSettingsPanel" :saving="settingsSaving" :cleaning="cleaning"
                    :account-saving="accountSaving" :account-updated="accountUpdated"
+                   :logging-out-all="loggingOutAll"
                    :data="settingsData"
                    @close="showSettingsPanel = false"
                    @save="saveSettings"
                    @cleanup="cleanup"
-                   @save-account="saveAccount" />
+                   @save-account="saveAccount"
+                   @logout-all="logoutAll" />
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { feedsApi, foldersApi, articlesApi, maintenanceApi, settingsApi, accountApi, downloadOpml, apiMessage, errMsg } from '../api'
+import { feedsApi, foldersApi, overviewApi, articlesApi, maintenanceApi, settingsApi, accountApi, downloadOpml, apiMessage, errMsg } from '../api'
 import { useToast } from '../composables/useToast'
 import { useUiState } from '../composables/useUiState'
 import { useKeyboard } from '../composables/useKeyboard'
 import { openExternal } from '../utils/format'
+import { createRequestGate, isCanceledError } from '../utils/requestGate'
+import { runOptimistic } from '../utils/optimistic'
 import { t } from '../i18n'
 
 import Sidebar from '../components/Sidebar.vue'
@@ -151,7 +155,7 @@ import FolderPromptModal from '../components/FolderPromptModal.vue'
 import StatusPanel from '../components/StatusPanel.vue'
 import SettingsModal from '../components/SettingsModal.vue'
 
-const GROUPED_LIMIT = 300
+const GROUPED_PAGE_SIZE = 300
 // 侧边栏未读计数轮询间隔（页面隐藏时暂停）
 const SIDEBAR_SYNC_MS = 30000
 
@@ -167,10 +171,16 @@ const hasMore = ref(false)
 const articlesLoading = ref(false)
 const refreshing = ref(false)
 const sidebarOpen = ref(false)
+// 按源分组视图使用 offset 分页（page/size），与普通视图的游标分页互不影响
+const groupedPage = ref(1)
 
 let sidebarTimer = null
 let sidebarSyncing = false
 let pendingWrites = 0
+
+const articlesGate = createRequestGate()
+const overviewGate = createRequestGate()
+const statusGate = createRequestGate()
 
 const statusData = ref(null)
 const statusSummary = ref(null)
@@ -184,6 +194,7 @@ const showSettingsPanel = ref(false)
 const settingsSaving = ref(false)
 const accountSaving = ref(false)
 const accountUpdated = ref(0)
+const loggingOutAll = ref(false)
 const cleaning = ref(false)
 
 const selectMode = ref(false)
@@ -263,18 +274,38 @@ const loadFolders = async () => {
   if (res.data.code === 200) folders.value = res.data.data || []
 }
 
+// /api/overview 一次请求返回 feeds + folders，初始化与侧边栏轮询都用它
+const loadOverview = async () => {
+  const request = overviewGate.begin()
+  try {
+    const res = await overviewApi.get({ signal: request.signal })
+    if (!overviewGate.isLatest(request.id)) return
+    if (res.data.code === 200) {
+      const data = res.data.data || {}
+      feeds.value = data.feeds || []
+      folders.value = data.folders || []
+    }
+  } catch (e) {
+    if (isCanceledError(e) || !overviewGate.isLatest(request.id)) return
+    throw e
+  }
+}
+
 const loadStatus = async () => {
+  const request = statusGate.begin()
   statusLoading.value = true
   try {
-    const res = await feedsApi.status()
+    const res = await feedsApi.status({ signal: request.signal })
+    if (!statusGate.isLatest(request.id)) return
     if (res.data.code === 200) {
       statusData.value = res.data.data
       statusSummary.value = res.data.data.summary
     }
   } catch (e) {
+    if (isCanceledError(e) || !statusGate.isLatest(request.id)) return
     if (showStatusPanel.value) toast.error(errMsg(e, t('toast.loadStatusFailed')))
   } finally {
-    statusLoading.value = false
+    if (statusGate.isLatest(request.id)) statusLoading.value = false
   }
 }
 
@@ -284,7 +315,7 @@ const syncSidebar = async () => {
   if (sidebarSyncing || refreshing.value || pendingWrites > 0) return
   sidebarSyncing = true
   try {
-    await Promise.all([loadFeeds(), loadFolders()])
+    await loadOverview()
   } catch (e) {
     // 轮询失败保持旧数据，下一轮再试
   } finally {
@@ -299,16 +330,19 @@ const onVisibilityChange = () => {
 // 第 page 页用哪个游标请求：第 1 页没有游标，其余页取上一页末尾记录的游标
 const cursorForPage = page => (page > 1 ? prefs.pageCursors[page - 1] || '' : '')
 
-const queryParams = () => {
+const queryParams = pageOverride => {
+  const page = pageOverride ?? (prefs.grouped ? groupedPage.value : prefs.page)
   const params = {
-    page: prefs.page,
-    size: prefs.grouped ? GROUPED_LIMIT : prefs.pageSize,
+    page,
+    size: prefs.grouped ? GROUPED_PAGE_SIZE : prefs.pageSize,
     read_status: prefs.filterStatus,
     sort: prefs.sortOrder,
     range: prefs.timeRange,
   }
-  const cursor = cursorForPage(prefs.page)
-  if (cursor) params.cursor = cursor
+  if (!prefs.grouped) {
+    const cursor = cursorForPage(page)
+    if (cursor) params.cursor = cursor
+  }
   if (prefs.keyword) params.q = prefs.keyword
   if (prefs.starredOnly) params.starred = 'true'
   if (prefs.selectedFeedId) params.feed_id = prefs.selectedFeedId
@@ -317,46 +351,68 @@ const queryParams = () => {
   return params
 }
 
-const loadArticles = async () => {
+const loadArticles = async ({ append = false, page: pageOverride } = {}) => {
   // 游标丢失（本地缓存被清空、或页码是从旧版本缓存恢复的）时回到第一页
   if (!prefs.grouped && prefs.page > 1 && !cursorForPage(prefs.page)) {
     prefs.page = 1
+    prefs.pageCursors = []
   }
+  const isGrouped = prefs.grouped
+  const requestPage = append ? (pageOverride || groupedPage.value + 1) : undefined
+  const request = articlesGate.begin()
   articlesLoading.value = true
   try {
-    const res = await articlesApi.list(queryParams())
+    const res = await articlesApi.list(queryParams(requestPage), { signal: request.signal })
+    if (!articlesGate.isLatest(request.id)) return
     if (res.data.code === 200) {
       const data = res.data.data || {}
       const list = data.articles || []
       // 页码是从本地缓存恢复的，而数据可能已经变了（清理、删源、全部读完），
       // 此时游标指向的位置已经不存在。回到第一页，改 prefs.page 会触发 watch 重新加载。
-      if (!prefs.grouped && prefs.page > 1 && list.length === 0) {
+      if (!isGrouped && !append && prefs.page > 1 && list.length === 0) {
         prefs.page = 1
         prefs.pageCursors = []
         return
       }
-      articles.value = list
+      if (isGrouped && append) {
+        articles.value = [...articles.value, ...list]
+        groupedPage.value = requestPage
+      } else {
+        articles.value = list
+      }
       total.value = data.total_articles || 0
-      if (!prefs.grouped) {
+      if (isGrouped) {
+        // 分组视图走 offset 分页：已加载数量小于总数说明还能继续加载
+        hasMore.value = articles.value.length < total.value
+      } else {
         // 记录"下一页"的游标并丢弃更后面的旧游标，翻页时只依赖游标、不再用 offset
         const cursors = prefs.pageCursors.slice(0, prefs.page)
         cursors[prefs.page] = data.next_cursor || ''
         prefs.pageCursors = cursors
         hasMore.value = !!data.next_cursor
       }
-      selectedIndex.value = articles.value.length ? 0 : -1
-      await nextTick()
-      if (containerRef.value) containerRef.value.scrollTop = getScroll(scrollKey.value)
+      if (!append) {
+        selectedIndex.value = articles.value.length ? 0 : -1
+        await nextTick()
+        if (containerRef.value) containerRef.value.scrollTop = getScroll(scrollKey.value)
+      }
     }
   } catch (e) {
+    if (isCanceledError(e) || !articlesGate.isLatest(request.id)) return
     toast.error(errMsg(e, t('toast.loadArticlesFailed')))
   } finally {
-    articlesLoading.value = false
+    if (articlesGate.isLatest(request.id)) articlesLoading.value = false
   }
 }
 
+// 按源分组视图的「加载更多」：请求下一页并追加，筛选/刷新时重置回第一页
+const loadMoreGrouped = async () => {
+  if (!prefs.grouped || articlesLoading.value || !hasMore.value) return
+  await loadArticles({ append: true, page: groupedPage.value + 1 })
+}
+
 const reloadAll = async () => {
-  await Promise.all([loadFeeds(), loadFolders()])
+  await loadOverview()
   // 订阅被删除后回到「全部文章」
   if (prefs.selectedFeedId && !feeds.value.some(f => f.id === prefs.selectedFeedId)) {
     prefs.selectedFeedId = null
@@ -364,6 +420,7 @@ const reloadAll = async () => {
   if (prefs.selectedFolderId && !folders.value.some(f => f.id === prefs.selectedFolderId)) {
     prefs.selectedFolderId = null
   }
+  if (prefs.grouped) groupedPage.value = 1
   await loadArticles()
 }
 
@@ -394,6 +451,7 @@ watch([filterSignature, () => prefs.page], ([signature], [previous]) => {
     prefs.page = 1
     // 筛选条件变了，旧游标链失效，必须从头开始
     prefs.pageCursors = []
+    groupedPage.value = 1
   }
   loadArticles()
 })
@@ -451,55 +509,115 @@ const changePage = page => {
 
 // ---------- 文章操作 ----------
 const onArticleOpened = article => {
-  // 卡片本身是 <a>，浏览器已经打开新标签，这里只同步已读状态
+  // 卡片链接已由浏览器打开新标签，这里只同步已读状态
   markAsRead(article)
 }
 
+// 当前阅读筛选是否仍应包含指定阅读状态的文章
+const matchesReadFilter = isRead => {
+  if (prefs.filterStatus === 'unread') return !isRead
+  if (prefs.filterStatus === 'read') return isRead
+  return true
+}
+
+// 从当前列表原地移除（不重载、保留滚动位置），并同步 total / hasMore / 选中项
+const removeArticleFromList = article => {
+  const index = articles.value.findIndex(item => item.id === article.id)
+  if (index < 0) return
+  articles.value.splice(index, 1)
+  total.value = Math.max(0, total.value - 1)
+  if (prefs.grouped) hasMore.value = articles.value.length < total.value
+  if (!articles.value.length) {
+    selectedIndex.value = -1
+  } else if (selectedIndex.value > index) {
+    selectedIndex.value -= 1
+  } else if (selectedIndex.value === index && selectedIndex.value >= articles.value.length) {
+    selectedIndex.value = articles.value.length - 1
+  }
+}
+
+const submitOptimistic = options => runOptimistic({
+  ...options,
+  onPending: delta => {
+    pendingWrites = Math.max(0, pendingWrites + delta)
+  },
+})
+
 const markAsRead = async article => {
-  if (article.is_read) return
-  article.is_read = true
+  if (!article || article.is_read) return
   const feed = feeds.value.find(f => f.id === article.feed_id)
-  if (feed && feed.unread_count > 0) feed.unread_count -= 1
-  try {
-    pendingWrites++
-    await articlesApi.markRead(article.id)
-  } catch (e) { /* 静默失败，下次刷新会纠正 */ } finally { pendingWrites-- }
+  await submitOptimistic({
+    apply: () => {
+      const snapshot = { isRead: article.is_read, unread: feed ? feed.unread_count : undefined }
+      article.is_read = true
+      if (feed && feed.unread_count > 0) feed.unread_count -= 1
+      return snapshot
+    },
+    rollback: snapshot => {
+      article.is_read = snapshot.isRead
+      if (feed && snapshot.unread !== undefined) feed.unread_count = snapshot.unread
+    },
+    commit: () => articlesApi.markRead(article.id),
+    onSuccess: () => {
+      if (!matchesReadFilter(true)) removeArticleFromList(article)
+    },
+    onError: e => toast.error(errMsg(e, t('toast.updateReadFailed'))),
+  })
 }
 
 const toggleRead = async article => {
+  if (!article) return
   const nextRead = !article.is_read
-  article.is_read = nextRead
   const feed = feeds.value.find(f => f.id === article.feed_id)
-  if (feed) {
-    if (nextRead) feed.unread_count = Math.max(0, (feed.unread_count || 0) - 1)
-    else feed.unread_count = (feed.unread_count || 0) + 1
-  }
-  try {
-    pendingWrites++
-    if (nextRead) await articlesApi.markRead(article.id)
-    else await articlesApi.markUnread(article.id)
-    if (!nextRead && prefs.filterStatus === 'read') loadArticles()
-  } catch (e) {
-    toast.error(errMsg(e, t('toast.updateReadFailed')))
-  } finally {
-    pendingWrites--
-  }
+  await submitOptimistic({
+    apply: () => {
+      const snapshot = { isRead: article.is_read, unread: feed ? feed.unread_count : undefined }
+      article.is_read = nextRead
+      if (feed) {
+        if (nextRead) feed.unread_count = Math.max(0, (feed.unread_count || 0) - 1)
+        else feed.unread_count = (feed.unread_count || 0) + 1
+      }
+      return snapshot
+    },
+    rollback: snapshot => {
+      article.is_read = snapshot.isRead
+      if (feed && snapshot.unread !== undefined) feed.unread_count = snapshot.unread
+    },
+    commit: () => (nextRead ? articlesApi.markRead(article.id) : articlesApi.markUnread(article.id)),
+    onSuccess: () => {
+      if (!matchesReadFilter(nextRead)) removeArticleFromList(article)
+    },
+    onError: e => toast.error(errMsg(e, t('toast.updateReadFailed'))),
+  })
 }
 
 const toggleStar = async article => {
+  if (!article) return
   const nextStarred = !article.is_starred
-  article.is_starred = nextStarred
-  if (statusSummary.value) {
-    statusSummary.value.starred = Math.max(0, (statusSummary.value.starred || 0) + (nextStarred ? 1 : -1))
-  }
-  try {
-    if (nextStarred) await articlesApi.star(article.id)
-    else await articlesApi.unstar(article.id)
-    if (prefs.starredOnly && !nextStarred) loadArticles()
-  } catch (e) {
-    article.is_starred = !nextStarred
-    toast.error(errMsg(e, t('toast.starFailed')))
-  }
+  await submitOptimistic({
+    apply: () => {
+      const snapshot = {
+        isStarred: article.is_starred,
+        starred: statusSummary.value ? statusSummary.value.starred : undefined,
+      }
+      article.is_starred = nextStarred
+      if (statusSummary.value) {
+        statusSummary.value.starred = Math.max(0, (statusSummary.value.starred || 0) + (nextStarred ? 1 : -1))
+      }
+      return snapshot
+    },
+    rollback: snapshot => {
+      article.is_starred = snapshot.isStarred
+      if (statusSummary.value && snapshot.starred !== undefined) {
+        statusSummary.value.starred = snapshot.starred
+      }
+    },
+    commit: () => (nextStarred ? articlesApi.star(article.id) : articlesApi.unstar(article.id)),
+    onSuccess: () => {
+      if (prefs.starredOnly && !nextStarred) removeArticleFromList(article)
+    },
+    onError: e => toast.error(errMsg(e, t('toast.starFailed'))),
+  })
 }
 
 const markAllRead = async () => {
@@ -553,13 +671,16 @@ const openEditFeed = feed => {
 const saveFeed = async payload => {
   editLoading.value = true
   try {
-    const changes = { custom_title: payload.custom_title }
-    if (payload.url && payload.url !== payload.original_url) changes.url = payload.url
-    await feedsApi.update(payload.id, changes)
-
-    if (payload.folder_id !== payload.original_folder_id) {
-      await feedsApi.batch({ action: 'move', ids: [payload.id], move_to: payload.folder_id })
+    // 把自定义标题/URL/分组合并进一次 PUT，不再先 PUT 再 batch move
+    const changes = {}
+    if (payload.custom_title !== (payload.original_custom_title || '')) {
+      changes.custom_title = payload.custom_title
     }
+    if (payload.url && payload.url !== payload.original_url) changes.url = payload.url
+    if (payload.folder_id !== payload.original_folder_id) {
+      changes.folder_id = payload.folder_id
+    }
+    if (Object.keys(changes).length) await feedsApi.update(payload.id, changes)
 
     toast.success(t('toast.saved'))
     showEditModal.value = false
@@ -693,8 +814,13 @@ const saveAccount = async payload => {
   try {
     const res = await accountApi.update(payload)
     toast.success(apiMessage(res.data, 'api.account.updated'))
+    // 修改用户名/密码后旧 token 会失效，后端可能返回新 token；有则立即替换，保持当前会话登录
+    const nextToken = res.data.token || res.data.data?.token
+    if (nextToken) localStorage.setItem('rss_token', nextToken)
     if (settingsData.value) {
-      settingsData.value = { ...settingsData.value, account: res.data.data }
+      const account = res.data.data ? { ...res.data.data } : null
+      if (account) delete account.token
+      settingsData.value = { ...settingsData.value, account }
     }
     accountUpdated.value += 1
   } catch (e) {
@@ -704,7 +830,8 @@ const saveAccount = async payload => {
   }
 }
 
-const cleanup = async ({ days, scope } = {}) => {
+const cleanup = async ({ days, scope, vacuum } = {}) => {
+  if (cleaning.value) return
   const retentionDays = days ?? settingsData.value?.settings?.retention_days ?? 0
   const retentionScope = scope ?? settingsData.value?.settings?.retention_scope ?? 'read'
 
@@ -727,7 +854,7 @@ const cleanup = async ({ days, scope } = {}) => {
 
   cleaning.value = true
   try {
-    const res = await maintenanceApi.cleanup(retentionDays, retentionScope)
+    const res = await maintenanceApi.cleanup(retentionDays, retentionScope, !!vacuum)
     const deleted = res.data.data?.deleted ?? 0
     toast.success(apiMessage(res.data, deleted > 0 ? 'api.cleanup.done' : 'api.cleanup.none', { count: deleted }))
     await reloadAll()
@@ -736,6 +863,30 @@ const cleanup = async ({ days, scope } = {}) => {
     toast.error(errMsg(e, t('toast.cleanupFailed')))
   } finally {
     cleaning.value = false
+  }
+}
+
+const logoutAll = async () => {
+  if (loggingOutAll.value) return
+  const ok = await toast.confirm({
+    title: t('dashboard.confirm.logoutAll.title'),
+    message: t('dashboard.confirm.logoutAll.message'),
+    confirmText: t('dashboard.confirm.logoutAll.confirm'),
+    danger: true,
+  })
+  if (!ok) return
+  loggingOutAll.value = true
+  try {
+    const res = await accountApi.logoutAll()
+    localStorage.removeItem('rss_token')
+    localStorage.removeItem('rss_default_credentials')
+    toast.success(apiMessage(res.data, 'api.account.loggedOutAll'))
+    showSettingsPanel.value = false
+    router.push('/login')
+  } catch (e) {
+    toast.error(errMsg(e, t('toast.logoutAllFailed')))
+  } finally {
+    loggingOutAll.value = false
   }
 }
 
@@ -763,8 +914,7 @@ const saveFolder = async name => {
       toast.success(t('toast.folderCreated'))
     }
     showFolderModal.value = false
-    await loadFolders()
-    await loadFeeds()
+    await loadOverview()
   } catch (e) {
     toast.error(errMsg(e, t('toast.saveFailed')))
   } finally {
@@ -951,9 +1101,8 @@ useKeyboard({
   onLast: () => { selectedIndex.value = articles.value.length - 1; scrollSelectedIntoView() },
   onOpen: () => {
     const article = selectedArticle.value
-    if (article) {
+    if (article && openExternal(article.link)) {
       markAsRead(article)
-      openExternal(article.link)
     }
   },
   onToggleRead: () => { if (selectedArticle.value) toggleRead(selectedArticle.value) },
@@ -979,7 +1128,7 @@ onMounted(async () => {
     showSettingsPanel.value = true
     loadSettings()
   }
-  await Promise.all([loadFeeds(), loadFolders()])
+  await loadOverview().catch(() => {})
   await loadArticles()
   loadStatus()
   if (!remindDefaultCredentials) loadSettings()

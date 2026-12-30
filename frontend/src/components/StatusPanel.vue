@@ -41,7 +41,9 @@
             <button type="button" :class="primaryButton" :disabled="refreshing" @click="emit('refresh-all')">
               <i :class="['ph ph-arrows-clockwise', refreshing ? 'animate-spin' : '']"></i>{{ $t('status.buttons.refreshAll') }}
             </button>
-            <button type="button" :class="secondaryButton" @click="emit('cleanup', { days: data.summary.retention_days, scope: data.summary.retention_scope })"><i class="ph ph-broom"></i>{{ $t('status.buttons.cleanupNow') }}</button>
+            <button type="button" :class="secondaryButton" :disabled="cleaning" @click="emit('cleanup', { days: data.summary.retention_days, scope: data.summary.retention_scope, vacuum: true })">
+              <i :class="['ph', cleaning ? 'ph-spinner animate-spin' : 'ph-broom']"></i>{{ $t('status.buttons.cleanupNow') }}
+            </button>
           </div>
         </div>
       </div>
@@ -71,18 +73,27 @@
                   <span class="truncate">{{ feed.display_title }}</span>
                 </p>
                 <p class="mt-0.5 truncate font-mono text-[11px] text-gray-400 dark:text-neutral-500" :title="feed.url">{{ feed.url }}</p>
+                <p v-if="feed.final_url && feed.final_url !== feed.url" class="mt-0.5 truncate font-mono text-[11px] text-gray-400 dark:text-neutral-500" :title="feed.final_url">
+                  {{ $t('status.finalUrl') }}{{ feed.final_url }}
+                </p>
               </div>
             </div>
-            <span :class="['inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium', feed.is_failed ? 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300']">
-              <span :class="['h-1.5 w-1.5 rounded-full', feed.is_failed ? 'bg-red-500' : 'bg-emerald-500']"></span>
-              {{ feed.is_failed ? $t('status.failedCount', { count: feed.fail_count }) : $t('status.normal') }}
-            </span>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <span v-if="feed.fetching" class="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">
+                <i class="ph ph-spinner animate-spin"></i>{{ $t('status.fetching') }}
+              </span>
+              <span :class="['inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium', feed.is_failed ? 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300']">
+                <span :class="['h-1.5 w-1.5 rounded-full', feed.is_failed ? 'bg-red-500' : 'bg-emerald-500']"></span>
+                {{ feed.is_failed ? $t('status.failedCount', { count: feed.fail_count }) : $t('status.normal') }}
+              </span>
+            </div>
           </div>
 
           <div class="mt-2.5 flex flex-wrap gap-1.5 text-[11px] text-gray-500 dark:text-neutral-400">
             <span v-if="feed.folder_name" :class="metaChip"><i class="ph ph-folder-simple"></i>{{ feed.folder_name }}</span>
-            <span :class="metaChip"><i class="ph ph-clock"></i>{{ feed.last_fetch ? relativeTime(feed.last_fetch) : $t('status.neverFetched') }}</span>
+            <span :class="metaChip"><i class="ph ph-clock"></i>{{ (feed.last_fetch || feed.last_fetch_attempt) ? relativeTime(feed.last_fetch || feed.last_fetch_attempt) : $t('status.neverFetched') }}</span>
             <span :class="metaChip"><i class="ph ph-timer"></i>{{ formatDuration(feed.last_duration_ms) }}</span>
+            <span v-if="feed.next_fetch_at" :class="metaChip"><i class="ph ph-arrows-clockwise"></i>{{ $t('status.nextFetch', { time: formatDateTime(feed.next_fetch_at) }) }}</span>
             <span :class="metaChip"><i class="ph ph-newspaper"></i>{{ $t('status.articleCount', { count: feed.article_count }) }}</span>
             <span :class="metaChip"><i class="ph ph-envelope"></i>{{ $t('status.unreadCount', { count: feed.unread_count }) }}</span>
             <span v-if="feed.starred_count > 0" :class="metaChip"><i class="ph ph-star"></i>{{ $t('status.starredCount', { count: feed.starred_count }) }}</span>
@@ -143,13 +154,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import BaseModal from './BaseModal.vue'
-import { relativeTime, formatDuration } from '../utils/format'
+import { relativeTime, formatDuration, formatDateTime } from '../utils/format'
 import { t } from '../i18n'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
   refreshing: { type: Boolean, default: false },
+  cleaning: { type: Boolean, default: false },
   data: { type: Object, default: null },
 })
 

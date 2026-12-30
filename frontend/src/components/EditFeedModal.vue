@@ -86,12 +86,14 @@ watch(
 
 const save = () => {
   if (props.loading) return
+  const folderId = folderValue.value === 'none' ? null : Number(folderValue.value)
   emit('save', {
     id: props.feed.id,
     custom_title: customTitle.value.trim(),
+    original_custom_title: props.feed?.custom_title || '',
     url: url.value.trim(),
-    folder_id: folderValue.value,
-    original_folder_id: props.feed.folder_id ? String(props.feed.folder_id) : 'none',
+    folder_id: folderId,
+    original_folder_id: props.feed?.folder_id ?? null,
     original_url: props.feed.url,
   })
 }
