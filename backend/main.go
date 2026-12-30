@@ -44,6 +44,12 @@ func main() {
 
 	database.InitDB(cfg) // 初始化数据库
 
+	// 网络策略：默认允许私有网络；ALLOW_PRIVATE_NETWORKS=false 时启用 SSRF 防护
+	service.ConfigureNetworkPolicy(cfg.AllowPrivateNetworks)
+	if !cfg.AllowPrivateNetworks {
+		utils.Infof("[Security] 已启用 SSRF 防护：拒绝访问私有/本地网络地址")
+	}
+
 	// 运行时设置：环境变量作为默认值，数据库里保存的优先
 	settingStore := settings.NewStore(database.DB, cfg)
 

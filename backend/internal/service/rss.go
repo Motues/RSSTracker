@@ -26,7 +26,8 @@ var (
 	httpClientCapacity = defaultConcurrency
 )
 
-// buildHTTPClient 按并发数构建带超时与连接复用的客户端
+// buildHTTPClient 按并发数构建带超时与连接复用的客户端。
+// DialContext 与 CheckRedirect 均带 SSRF 防护策略。
 func buildHTTPClient(concurrency int) *http.Client {
 	if concurrency < 1 {
 		concurrency = 1
@@ -36,11 +37,14 @@ func buildHTTPClient(concurrency int) *http.Client {
 		maxIdle = 20
 	}
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:       30 * time.Second,
+		CheckRedirect: guardRedirects,
 		Transport: &http.Transport{
 			MaxIdleConns:        maxIdle,
 			MaxIdleConnsPerHost: 4,
 			IdleConnTimeout:     60 * time.Second,
+			DialContext:         guardedDialContext,
+			TLSHandshakeTimeout: 10 * time.Second,
 		},
 	}
 }
@@ -80,6 +84,18 @@ const maxFeedBytes = 8 << 20 // 8MB
 
 // tombstoneChunkSize 查询墓碑时每次 IN 的 guid 数量
 const tombstoneChunkSize = 500
+
+// readLimited 读取响应体，超过上限时返回明确错误而不是静默截断。
+func readLimited(body io.Reader, limit int64, what string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s超过 %d MB 上限", what, limit>>20)
+	}
+	return data, nil
+}
 
 // FetchOptions 一次抓取使用的运行时参数
 type FetchOptions struct {

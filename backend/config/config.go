@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -20,6 +21,10 @@ type Config struct {
 	DBPath      string
 	JWTSecret   string
 	StaticPath  string
+
+	// AllowPrivateNetworks 是否允许抓取/探测私有网络与回环地址。
+	// 默认允许（便于局域网部署），设为 false 时拒绝私有地址与重定向到私有地址（SSRF 防护）。
+	AllowPrivateNetworks bool
 
 	// ArticleRetentionDays 历史文章保留天数，0 表示不自动清理。
 	// 仅作为默认值：界面里改过的值存在 settings 表中并优先生效。
@@ -59,6 +64,8 @@ func LoadConfig() *Config {
 		JWTSecret:   getEnv("JWT_SECRET", "default-secret-key"),
 		StaticPath:  getEnv("STATIC_PATH", "./dist"),
 
+		AllowPrivateNetworks: getEnvBool("ALLOW_PRIVATE_NETWORKS", true),
+
 		ArticleRetentionDays:   getEnvInt("ARTICLE_RETENTION_DAYS", 30),
 		CleanupIntervalMinutes: getEnvInt("CLEANUP_INTERVAL_MINUTES", 720), // 默认 12 小时
 		FetchInterval:          getEnv("FETCH_INTERVAL", "8h"),
@@ -90,6 +97,19 @@ func getEnvInt(key string, defaultValue int) int {
 	parsed, err := strconv.Atoi(value)
 	if err != nil {
 		log.Printf("Warning: 环境变量 %s=%q 不是合法整数，使用默认值 %d", key, value, defaultValue)
+		return defaultValue
+	}
+	return parsed
+}
+
+func getEnvBool(key string, defaultValue bool) bool {
+	value, exists := os.LookupEnv(key)
+	if !exists || strings.TrimSpace(value) == "" {
+		return defaultValue
+	}
+	parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+	if err != nil {
+		log.Printf("Warning: 环境变量 %s=%q 不是合法布尔值，使用默认值 %v", key, value, defaultValue)
 		return defaultValue
 	}
 	return parsed

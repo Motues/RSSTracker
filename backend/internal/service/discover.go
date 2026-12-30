@@ -1,16 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"rss-tracker-backend/internal/apperr"
 	"rss-tracker-backend/internal/database"
+	"rss-tracker-backend/utils"
 	"strings"
 	"time"
 
@@ -19,11 +21,14 @@ import (
 
 // 扫描专用的 HTTP 客户端，短超时避免阻塞过久
 var scanClient = &http.Client{
-	Timeout: 12 * time.Second,
+	CheckRedirect: guardRedirects,
+	Timeout:       12 * time.Second,
 	Transport: &http.Transport{
 		MaxIdleConns:        10,
 		MaxIdleConnsPerHost: 2,
 		IdleConnTimeout:     15 * time.Second,
+		DialContext:         guardedDialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
 	},
 }
 
@@ -68,6 +73,11 @@ func NormalizeFeedURL(raw string) (string, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return "", apperr.New("api.errors.unsupportedScheme", "仅支持 http/https 链接", nil)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := validateOutboundURL(ctx, parsed.String()); err != nil {
+		return "", err
+	}
 	return parsed.String(), nil
 }
 
@@ -77,7 +87,30 @@ func looksLikeFeed(body []byte) bool {
 	if len(head) > 4096 {
 		head = head[:4096]
 	}
-	return feedBodyRe.Match(head)
+	if feedBodyRe.Match(head) {
+		return true
+	}
+	return looksLikeJSONFeed(body)
+}
+
+// looksLikeJSONFeed 判断响应体是否是 JSON Feed（version 字段 + items 数组）。
+func looksLikeJSONFeed(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var doc struct {
+		Version string          `json:"version"`
+		Items   json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return false
+	}
+	if !strings.HasPrefix(strings.TrimSpace(doc.Version), "https://jsonfeed.org/version/") {
+		return false
+	}
+	items := bytes.TrimSpace(doc.Items)
+	return len(items) > 0 && items[0] == '['
 }
 
 // ProbeFeed 判断某个 URL 是否可直接作为订阅源使用
@@ -87,7 +120,7 @@ func ProbeFeed(ctx context.Context, rawURL string) bool {
 		return false
 	}
 	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
+	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml, */*")
 
 	resp, err := scanClient.Do(req)
 	if err != nil {
@@ -99,7 +132,7 @@ func ProbeFeed(ctx context.Context, rawURL string) bool {
 		return false
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBytes))
+	body, err := readLimited(resp.Body, maxProbeBytes, "探测响应")
 	if err != nil {
 		return false
 	}
@@ -139,7 +172,7 @@ func DiscoverFeedURL(raw string) (string, bool, error) {
 			continue
 		}
 		if ProbeFeed(ctx, candidate) {
-			log.Printf("[Discover] %s → %s", target, candidate)
+			utils.Infof("[Discover] %s → %s", target, candidate)
 			return candidate, true, nil
 		}
 	}
@@ -163,6 +196,9 @@ func feedCandidates(ctx context.Context, target string) ([]string, error) {
 
 	resp, err := scanClient.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrPrivateNetworkBlocked) {
+			return nil, ErrPrivateNetworkBlocked
+		}
 		return nil, apperr.Wrap("api.errors.unreachableAddressDetail", "无法访问该地址: "+err.Error(), map[string]any{"detail": err.Error()}, err)
 	}
 	defer resp.Body.Close()
@@ -171,7 +207,7 @@ func feedCandidates(ctx context.Context, target string) ([]string, error) {
 		return nil, apperr.New("api.errors.httpStatus", fmt.Sprintf("该地址返回 HTTP %d", resp.StatusCode), map[string]any{"status": resp.StatusCode})
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBytes))
+	body, err := readLimited(resp.Body, maxProbeBytes, "页面响应")
 	if err != nil {
 		return nil, apperr.Wrap("api.errors.readPageFailed", "读取页面内容失败: "+err.Error(), map[string]any{"detail": err.Error()}, err)
 	}
@@ -294,11 +330,11 @@ func parseAttrs(tag string) map[string]string {
 
 // ScanFeedAlternatives 在 feed 失效时自动探测替代链接，找到后写入 suggested_url
 func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
-	log.Printf("[Scan] 开始为 feed#%d 扫描替代链接: %s", feedID, originalURL)
+	utils.Infof("[Scan] 开始为 feed#%d 扫描替代链接: %s", feedID, originalURL)
 
 	target, err := NormalizeFeedURL(originalURL)
 	if err != nil {
-		log.Printf("[Scan] URL 解析失败: %v", err)
+		utils.Warnf("[Scan] URL 解析失败: %v", err)
 		return
 	}
 
@@ -307,7 +343,7 @@ func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
 
 	candidates, err := feedCandidates(ctx, target)
 	if err != nil {
-		log.Printf("[Scan] feed#%d 收集候选链接失败: %v", feedID, err)
+		utils.Warnf("[Scan] feed#%d 收集候选链接失败: %v", feedID, err)
 		return
 	}
 
@@ -322,11 +358,13 @@ func ScanFeedAlternatives(db *gorm.DB, feedID uint, originalURL string) {
 			continue
 		}
 		if ProbeFeed(ctx, candidate) {
-			log.Printf("[Scan] feed#%d 找到替代链接: %s", feedID, candidate)
-			db.Model(&database.Feed{}).Where("id = ?", feedID).Update("suggested_url", candidate)
+			utils.Infof("[Scan] feed#%d 找到替代链接: %s", feedID, candidate)
+			if err := db.Model(&database.Feed{}).Where("id = ?", feedID).Update("suggested_url", candidate).Error; err != nil {
+				utils.Errorf("[Scan] feed#%d 保存替代链接失败: %v", feedID, err)
+			}
 			return
 		}
 	}
 
-	log.Printf("[Scan] feed#%d 未找到替代链接", feedID)
+	utils.Infof("[Scan] feed#%d 未找到替代链接", feedID)
 }

@@ -3,16 +3,21 @@ package handler
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"rss-tracker-backend/internal/database"
 	"rss-tracker-backend/internal/service"
+	"rss-tracker-backend/utils"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+// maxOPMLBytes OPML 上传文件大小上限（2MB）。
+const maxOPMLBytes = 2 << 20
 
 // OPML 解析结构
 type opmlOutline struct {
@@ -137,9 +142,20 @@ func collectOpmlFeeds(outlines []opmlOutline, path []string) []opmlFeedEntry {
 }
 
 func (h *Handler) ImportFeeds(c *gin.Context) {
+	// 限制请求体大小，避免超大文件直接读入/落盘
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxOPMLBytes+64<<10)
 	file, err := c.FormFile("file")
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) || strings.Contains(err.Error(), "request body too large") {
+			fail(c, http.StatusBadRequest, "OPML 文件过大", "api.errors.fileTooLarge", map[string]any{"max_mb": maxOPMLBytes >> 20})
+			return
+		}
 		fail(c, http.StatusBadRequest, "请上传 OPML 文件", "api.errors.uploadOpmlRequired", nil)
+		return
+	}
+	if file.Size > maxOPMLBytes {
+		fail(c, http.StatusBadRequest, "OPML 文件过大", "api.errors.fileTooLarge", map[string]any{"max_mb": maxOPMLBytes >> 20})
 		return
 	}
 
@@ -166,12 +182,21 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 	var (
 		imported  int
 		skipped   int
+		invalid   int
 		newFeeds  []database.Feed
 		folderSet = map[string]bool{}
 	)
 
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		for _, entry := range entries {
+			normalizedURL, normalizeErr := service.NormalizeFeedURL(entry.URL)
+			if normalizeErr != nil {
+				invalid++
+				skipped++
+				utils.Warnf("[OPML] 跳过非法订阅链接 %q: %v", entry.URL, normalizeErr)
+				continue
+			}
+			entry.URL = normalizedURL
 			var folderID *uint
 			if entry.Folder != "" {
 				id, ok := folderIDByName[entry.Folder]
@@ -195,7 +220,9 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 			}
 
 			var count int64
-			tx.Model(&database.Feed{}).Where("url = ?", entry.URL).Count(&count)
+			if err := tx.Model(&database.Feed{}).Where("url = ?", entry.URL).Count(&count).Error; err != nil {
+				return err
+			}
 			if count > 0 {
 				skipped++
 				continue
@@ -240,6 +267,7 @@ func (h *Handler) ImportFeeds(c *gin.Context) {
 		"data": gin.H{
 			"imported":        imported,
 			"skipped":         skipped,
+			"invalid":         invalid,
 			"new_folders":     len(folderSet),
 			"fetch_started":   len(newFeeds) > 0,
 			"background_sync": len(newFeeds),
