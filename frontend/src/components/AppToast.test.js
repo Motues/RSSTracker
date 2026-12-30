@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AppToast from './AppToast.vue'
-import { confirmDialog, toastState } from '../composables/useToast'
+import { confirmDialog, toastState, useToast } from '../composables/useToast'
 
 let wrapper = null
 
@@ -55,5 +55,22 @@ describe('AppToast confirm dialog', () => {
     await flushPromises()
     expect(await result).toBe(true)
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+})
+
+describe('AppToast action button', () => {
+  it('runs the action callback and dismisses the toast', async () => {
+    wrapper = mount(AppToast, { attachTo: document.body })
+    const toast = useToast()
+    let called = 0
+    toast.action('Batch applied', { label: 'Undo', onClick: () => { called += 1 } })
+    await flushPromises()
+
+    const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent.trim() === 'Undo')
+    expect(button).toBeTruthy()
+    button.click()
+    await flushPromises()
+    expect(called).toBe(1)
+    expect(toastState.toasts.length).toBe(0)
   })
 })

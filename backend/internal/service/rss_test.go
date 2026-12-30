@@ -30,7 +30,8 @@ func newServiceTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("underlying db: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&database.Folder{}, &database.Feed{}, &database.Article{}, &database.ArticleTombstone{}, &database.Setting{}); err != nil {
+	if err := db.AutoMigrate(&database.Folder{}, &database.Feed{}, &database.Article{}, &database.ArticleTombstone{}, &database.Setting{},
+		&database.Rule{}, &database.FeedFetchHistory{}, &database.SavedFilter{}, &database.APIToken{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
