@@ -2,7 +2,8 @@
   <Transition name="modal">
     <div v-if="open" class="fixed inset-0 z-[70] flex items-center justify-center bg-gray-950/50 p-3 backdrop-blur-[2px] sm:p-4"
          @click.self="emit('close')">
-      <div :class="['modal-panel flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-white/60 bg-white shadow-2xl shadow-black/20 dark:border-neutral-800 dark:bg-neutral-900', widthClass]"
+      <div ref="panelRef" tabindex="-1"
+           :class="['modal-panel flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-white/60 bg-white shadow-2xl shadow-black/20 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900', widthClass]"
            role="dialog" aria-modal="true" :aria-label="title">
         <div class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200/80 px-5 py-4 dark:border-neutral-800 sm:px-6">
           <div class="flex min-w-0 items-center gap-3">
@@ -33,7 +34,8 @@
 </template>
 
 <script setup>
-import { computed, onUnmounted, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { focusInitialElement, trapTabKey } from '../utils/focus'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -44,6 +46,11 @@ const props = defineProps({
 
 const emit = defineEmits(['close'])
 
+const panelRef = ref(null)
+let previousFocus = null
+let scrollLocked = false
+let previousOverflow = ''
+
 const widthClass = computed(() => ({
   sm: 'max-w-sm',
   md: 'max-w-md',
@@ -52,22 +59,64 @@ const widthClass = computed(() => ({
 }[props.size] || 'max-w-md'))
 
 const onKeydown = event => {
-  if (event.key === 'Escape') emit('close')
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('close')
+    return
+  }
+  if (event.key === 'Tab') trapTabKey(event, panelRef.value)
+}
+
+const lockScroll = () => {
+  if (scrollLocked) return
+  previousOverflow = document.body.style.overflow
+  document.body.style.overflow = 'hidden'
+  scrollLocked = true
+}
+
+const unlockScroll = () => {
+  if (!scrollLocked) return
+  document.body.style.overflow = previousOverflow
+  scrollLocked = false
+}
+
+const restoreFocus = () => {
+  const target = previousFocus
+  previousFocus = null
+  if (!target || typeof target.focus !== 'function') return
+  nextTick(() => {
+    if (document.contains(target)) target.focus()
+  })
+}
+
+const activate = async () => {
+  previousFocus = document.activeElement
+  lockScroll()
+  window.addEventListener('keydown', onKeydown)
+  await nextTick()
+  if (props.open) focusInitialElement(panelRef.value)
+}
+
+const deactivate = () => {
+  window.removeEventListener('keydown', onKeydown)
+  unlockScroll()
+  restoreFocus()
 }
 
 watch(
   () => props.open,
   value => {
-    if (value) {
-      window.addEventListener('keydown', onKeydown)
-    } else {
-      window.removeEventListener('keydown', onKeydown)
-    }
+    if (value) activate()
+    else deactivate()
   },
   { immediate: true }
 )
 
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  unlockScroll()
+  if (previousFocus) restoreFocus()
+})
 </script>
 
 <style scoped>

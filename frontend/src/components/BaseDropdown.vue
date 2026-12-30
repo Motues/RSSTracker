@@ -55,10 +55,13 @@
   </div>
 </template>
 
+<script>
+// 模块作用域计数器：同一模块的所有实例共享，保证每个下拉的 id 唯一
+let dropdownUid = 0
+</script>
+
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-
-let uid = 0
 
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean], default: '' },
@@ -80,7 +83,7 @@ const triggerRef = ref(null)
 const menuRef = ref(null)
 const open = ref(false)
 const activeIndex = ref(-1)
-const menuId = `base-dropdown-${++uid}`
+const menuId = `base-dropdown-${++dropdownUid}`
 
 const sameValue = (a, b) => a === b || String(a) === String(b)
 

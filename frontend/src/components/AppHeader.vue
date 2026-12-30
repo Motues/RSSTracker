@@ -12,20 +12,20 @@
       </div>
 
       <div class="flex items-center gap-0.5 shrink-0">
-        <button class="hbtn" :title="$t('theme.title', { theme: themeLabel })" @click="cycleTheme">
+        <button class="hbtn" :title="$t('theme.title', { theme: themeLabel })" :aria-label="$t('theme.title', { theme: themeLabel })" @click="cycleTheme">
           <i :class="['ph text-xl', themeIcon]"></i>
         </button>
         <LocaleSwitcher />
-        <button class="hbtn" :title="$t('header.settings')" @click="emit('open-settings')">
+        <button class="hbtn" :title="$t('header.settings')" :aria-label="$t('header.settings')" @click="emit('open-settings')">
           <i class="ph ph-gear text-xl"></i>
         </button>
-        <button class="hbtn" :title="$t('header.fetchStatus')" @click="emit('open-status')">
+        <button class="hbtn" :title="$t('header.fetchStatus')" :aria-label="$t('header.fetchStatus')" @click="emit('open-status')">
           <i class="ph ph-activity text-xl"></i>
         </button>
-        <button class="hbtn" :disabled="refreshing" :title="$t('header.refreshAll')" @click="emit('refresh')">
+        <button class="hbtn" :disabled="refreshing" :title="$t('header.refreshAll')" :aria-label="$t('header.refreshAll')" @click="emit('refresh')">
           <i :class="['ph ph-arrows-clockwise text-xl', refreshing ? 'animate-spin' : '']"></i>
         </button>
-        <button class="hbtn hover:text-red-600" :title="$t('header.logout')" @click="emit('logout')">
+        <button class="hbtn hover:text-red-600" :title="$t('header.logout')" :aria-label="$t('header.logout')" @click="emit('logout')">
           <i class="ph ph-sign-out text-xl"></i>
         </button>
       </div>
@@ -41,7 +41,7 @@
                       focus:outline-none focus:ring-2 focus:ring-brand-500"
                @input="emit('update:keyword', $event.target.value)">
         <button v-if="keyword" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                :title="$t('header.clearSearch')" @click="emit('update:keyword', '')">
+                :title="$t('header.clearSearch')" :aria-label="$t('header.clearSearch')" @click="emit('update:keyword', '')">
           <i class="ph ph-x"></i>
         </button>
       </div>
@@ -49,6 +49,7 @@
       <div class="flex items-center h-8 bg-gray-100 dark:bg-neutral-950 rounded-lg p-0.5 shrink-0">
         <button v-for="option in filterOptions" :key="option.value"
                 :class="chipClass(filterStatus === option.value)"
+                :aria-pressed="filterStatus === option.value"
                 @click="emit('set-filter', option.value)">
           {{ option.label }}
         </button>
@@ -58,8 +59,8 @@
                        starredOnly
                          ? 'border-amber-400 bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300'
                          : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800']"
-              :title="$t('header.starredOnly')" @click="emit('toggle-starred')">
-        <i :class="starredOnly ? 'ph ph-star-fill' : 'ph ph-star'"></i>
+              :title="$t('header.starredOnly')" :aria-label="$t('header.starredOnly')" :aria-pressed="starredOnly" @click="emit('toggle-starred')">
+        <i :class="starredOnly ? 'ph-fill ph-star' : 'ph ph-star'"></i>
         <span class="hidden sm:inline">{{ $t('common.starred') }}</span>
       </button>
 
@@ -81,6 +82,8 @@
         <button v-for="option in viewOptions" :key="option.value"
                 :class="chipClass(viewMode === option.value)"
                 :title="option.label"
+                :aria-label="option.label"
+                :aria-pressed="viewMode === option.value"
                 @click="emit('set-view', option.value)">
           <i :class="['ph', option.icon]"></i>
         </button>
@@ -90,14 +93,14 @@
                        grouped
                          ? 'border-brand-400 bg-brand-50 text-brand-600 dark:bg-brand-900/30 dark:text-brand-300'
                          : 'border-gray-300 dark:border-neutral-700 text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800']"
-              :title="$t('header.groupByFeed')" @click="emit('toggle-grouped')">
+              :title="$t('header.groupByFeed')" :aria-label="$t('header.groupByFeed')" :aria-pressed="grouped" @click="emit('toggle-grouped')">
         <i class="ph ph-squares-four"></i>
         <span class="hidden sm:inline">{{ $t('header.group') }}</span>
       </button>
 
       <button class="shrink-0 h-8 text-xs px-2 rounded-md border border-green-300 text-green-700 hover:bg-green-50
                      dark:border-green-700 dark:text-green-300 dark:hover:bg-green-900/30 transition flex items-center gap-1 whitespace-nowrap"
-              :title="$t('header.markAllReadTitle')" @click="emit('mark-all-read')">
+              :title="$t('header.markAllReadTitle')" :aria-label="$t('header.markAllReadTitle')" @click="emit('mark-all-read')">
         <i class="ph ph-check-square-offset"></i>
         <span class="hidden sm:inline">{{ $t('header.markAllRead') }}</span>
       </button>
