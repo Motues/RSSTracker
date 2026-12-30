@@ -17,15 +17,17 @@
 ```bash
 backend/
 ├── api/
-│   ├── handler/        # 业务逻辑：handlers(登录/通用) account articles feeds folders opml settings health overview
-│   └── middleware/     # auth(JWT + 会话版本) cors ratelimit(登录限流) accesslog(访问日志)
+│   ├── handler/        # 业务逻辑：handlers(登录/通用) account articles article_actions feeds folders opml
+│   │                   #   feeds_diagnostics rules saved_filters backup tokens fetch_jobs search settings health overview
+│   └── middleware/     # auth(JWT + 会话版本 + API 令牌) cors ratelimit(登录限流) accesslog(访问日志)
 ├── internal/
 │   ├── apperr/         # 带本地化 key 的 error 类型（message_key / message_params）
 │   ├── account/        # 管理员账号（默认凭据、bcrypt 哈希、落库与修改）
-│   ├── database/       # 模型定义、连接初始化、结构迁移
-│   ├── service/        # rss(抓取/重试/并发/单飞) discover(自动发现) cleanup(历史清理) netguard(SSRF 防护)
+│   ├── database/       # 模型定义、连接初始化、结构迁移、FTS5 全文索引
+│   ├── service/        # rss(抓取/重试/并发/单飞) fetchjobs(异步任务) discover(自动发现) cleanup(历史清理)
+│   │                   #   rules(规则引擎) backup(JSON 备份恢复) apitoken(令牌哈希) undo(撤销令牌) netguard(SSRF 防护)
 │   ├── settings/       # 运行时设置（保留策略/并发/抓取间隔）+ 服务器信息检测
-│   └── timer/          # 定时任务注册（定时抓取 + 定时清理，抓取间隔可运行时重排）
+│   └── timer/          # 定时任务注册（每分钟到期抓取 + 定时清理，支持每源间隔与优先级）
 ├── utils/              # JWT、分级日志与轮转
 ├── config/             # 环境变量配置（作为设置的默认值）
 ├── main.go             # 入口：初始化 → 路由注册 → 静态文件托管 → 优雅退出
@@ -57,6 +59,10 @@ backend/
      这样排序、游标、时间范围筛选与清理都可以使用同一套 UTC 文本比较，不再混用 `julianday()`
   5. 手写迁移创建高频查询复合索引：`articles(pub_date, id)`、`articles(is_read, pub_date, id)`、
      `articles(feed_id, is_read, pub_date, id)`、`articles(is_starred, pub_date, id)`、`feeds(folder_id, sort_order)`
+  6. 新增 `rules`、`feed_fetch_histories`、`saved_filters`、`api_tokens` 表与索引
+     `idx_articles_ignored_pubdate_id`；重建文章表的列清单同步扩展 `author` / `is_ignored` / 高亮与规则来源字段
+  7. 调用 `database.SetupFTS` 初始化 FTS5 外部内容虚表 `articles_fts`（优先 trigram 分词，回退 unicode61）、
+     同步触发器与缺失索引重建；不可用时记录告警并回退 LIKE 搜索
 
 > 新增/修改唯一索引都必须手写迁移（SQLite 不能直接改索引），并在动数据前备份。
 
@@ -84,6 +90,14 @@ backend/
 - `GET /api/account` 返回当前用户名和 `using_default_credentials`；`PUT /api/account` 修改凭据时递增会话版本号
   （`account_token_version`），旧 Token 立即失效，并在响应里返回带新版本号的 Token 给当前会话继续使用
 - `POST /api/account/logout-all` 同样递增会话版本号，使所有设备上的 Token 失效
+
+### API 令牌（service/apitoken.go + middleware/auth.go）
+
+- 设置面板创建的令牌以 `rsst_` 开头，明文只在创建接口返回一次；数据库只保存 SHA-256 哈希、展示前缀、名称、权限与最近使用时间
+- `AuthMiddlewareWithAPITokens` 同时接受 JWT 与 API 令牌：`read` 令牌只放行只读查询与 URL 测试/预览；`refresh` 额外允许触发抓取/重试与订阅批量刷新
+- `RequireJWT` 拒绝 API 令牌（返回 403 `api.errors.apiTokenForbidden`），用于写接口、账号/设置、备份恢复与令牌管理；
+  `RequireRefreshOrJWT` 在 JWT 基础上接受 `refresh` 令牌，供抓取触发类接口使用
+- `POST /api/feeds/batch` 内对 API 令牌限制为仅 `refresh` 动作
 
 ### 认证与限流
 
@@ -122,6 +136,68 @@ backend/
 - **不复活老文章**：抓取时先查 `article_tombstones`，命中 `(feed_id, guid)` 的条目直接跳过；
   发布时间早于保留期（`retention_days`）的条目同样跳过，从源头杜绝「删掉的老文章又回来且变成未读」
 
+
+### 规则与每源设置（抓取扩展）
+
+- **规则与忽略**：新文章入库时按 `rules.sort_order` 匹配订阅/关键词/作者并应用已读、收藏、忽略或高亮；
+  忽略的文章保留在库中但从列表与计数隐藏；文章记录 `ignored_rule_id` / `highlight_rule_id`，删除规则时撤销对应效果
+- **每源设置**：定时抓取跳过暂停、自动暂停、退避未到期与未到自定义间隔的订阅；手动全量刷新也会跳过暂停与未到期源，
+  仅对显式 `feed_ids` 的手动刷新忽略这些限制；连续失败达到 `auto_disable_after_failures` 会暂停并置 `auto_disabled`
+- **生命周期清理**：删除订阅或分组（连同订阅）时一并删除其 `feed_fetch_histories` 与绑定该订阅的规则
+
+### 异步抓取任务与进度（service/fetchjobs.go + handler/fetch_jobs.go）
+
+- `JobManager` 维护当前运行任务与最近 20 条历史：每个任务记录订阅状态（pending/running/succeeded/failed/skipped）、
+  新文章数、忽略数、耗时、错误与跳过原因（paused/backoff/not_due/canceled），以及失败订阅列表
+- `POST /api/fetch` 启动任务并立即返回；`GET /api/fetch/current`、`/api/fetch/jobs`、`/api/fetch/jobs/:id` 查询进度与历史
+- `GET /api/fetch/jobs/:id/events` 使用 SSE 推送任务快照（事件名 `progress`），任务结束推送最终状态并关闭；前端断线时自动轮询
+- `POST /api/fetch/jobs/:id/retry` 仅重试上一次失败订阅；任务运行中再次启动返回 409 `api.fetch.alreadyRunning`
+- 定时调度器每分钟检查 `next_fetch_at <= now` 的到期订阅并排序执行，同时创建可查询的任务；
+  每源 `fetch_interval` 覆盖决定下一次到期时间，优先级 `fetch_priority` 决定执行顺序
+- `GET /api/fetch` 保留为旧的同步全量刷新接口，兼容脚本调用
+
+### 规则引擎（service/rules.go + handler/rules.go）
+
+- 条件：可选 `feed_id`、关键词 `keyword`、作者 `author`，均按 AND 组合；关键词/作者对标题、摘要/作者做大小写不敏感包含匹配
+- 动作：`mark_read`、`star`、`ignore`、`highlight_label` + `highlight_color`，可多选
+- 抓取入库时自动应用；`POST /api/rules/:id/apply` 应用到已有文章；更新规则不回溯历史文章
+- `DeleteRuleAndClearEffects` 删除规则后撤销其 `is_ignored` / 高亮效果并 `RecalibrateUnreadCounts`，
+  已读/收藏状态不回滚；列表、统计与按源清理均排除忽略文章
+
+### 搜索与 FTS（database/fts.go + handler/search.go）
+
+- `SetupFTS` 建外部内容 FTS5 表、三个同步触发器（insert/delete/update of title,description），并按影子表行数检测重建；
+  优先 trigram 分词以支持中文子串匹配，失败回退 unicode61，都不可用时置 `FTSAvailable=false` 并回退 LIKE
+- `parseArticleSearch` 解析 `is:`、`feed:`、`folder:`、`after:`、`before:` 与引号短语；未知前缀按普通词处理，
+  非法日期返回 `api.errors.invalidSearchQuery`；多个自由词 AND 组合，每个词 >=3 字符走 FTS，否则回退 LIKE
+- `articleScope` 统一过滤 `is_ignored=false`；FTS 索引随文章插入/更新/删除由触发器同步
+
+### 单订阅抓取与保留策略
+
+- 更新订阅时可设置 `fetch_paused`、`fetch_interval`、`fetch_priority`、`retention_days` 覆盖、
+  `auto_disable_after_failures`；恢复抓取会清除 `auto_disabled`、错误与退避时间
+- `settings.NextRun` / `NormalizeInterval` 计算与校验每源间隔；抓取时根据每源策略计算 `next_fetch_at`
+- `CleanupWithPolicies` 按每订阅保留天数覆盖清理（`0` 跳过），未覆盖的订阅使用全局 `retention_days`；
+  手动清理未显式传 `days` 时也走该策略，显式传 `days` 时按传入值清理全部源
+
+### 诊断增强（service/rss.go + handler/feeds_diagnostics.go）
+
+- 每次抓取尝试写入 `feed_fetch_histories`：HTTP 状态码、最终 URL、重定向链、耗时、304 标记、错误；每源保留最近 20 条
+- `GET /api/feeds/:id/diagnostics` 返回订阅配置、历史与最新重定向链；
+  `POST /api/feeds/:id/test` 执行不落库的探测并返回状态、最终 URL、重定向链、耗时、类型、标题与条目数；
+  `POST /api/feeds/:id/reprobe` 重新探测替代链接；`POST /api/feeds/:id/reset-failures` 重置失败计数、错误与退避，
+  若为自动暂停则恢复抓取（手动暂停保持不变）
+- `GET /api/feeds/status` 额外返回暂停/自动暂停、每源抓取与保留配置、最新 HTTP 状态与重定向链；统计排除忽略文章
+
+### 撤销、批量与备份（service/undo.go + service/backup.go）
+
+- 批量标记、全部已读与此篇以上操作生成内存撤销令牌（60 秒 TTL，重启失效），记录文章与目标字段以恢复并校准未读数
+- `ExportBackup` 导出 folders/feeds/articles/tombstones/rules/saved_filters 与运行时设置，不含账号凭据与 API 令牌
+- `RestoreBackup` 在事务中清空并覆盖恢复业务表，保留当前账号与 API 令牌；导入前由 `database.BackupDatabase(..., "bak-restore")`
+  生成 `rss.db.bak-restore-*` 快照；恢复后刷新设置缓存、并发与调度间隔；运行中的刷新任务会阻止恢复（409）
+- OPML 导入可选 `selected` / `auto_discover` / `fetch_mode`；`fetch_mode=none` 时将新订阅的 `next_fetch_at`
+  推到下一个调度周期，避免每分钟到期检查立即抓取；解析时跳过非法链接并统计
+
 ### 订阅自动发现（service/discover.go）
 
 按以下顺序尝试，命中即返回：
@@ -142,7 +218,7 @@ backend/
 
 ### 历史文章清理（service/cleanup.go）
 
-删除条件为 `is_starred = false AND pub_date < now - N 天`，`retention_scope = read` 时额外要求 `is_read = true`
+单订阅清理时删除条件为 `is_starred = false AND pub_date < now - N 天`（N 取该订阅 `retention_days` 覆盖或全局值，覆盖为 0 则跳过），`retention_scope = read` 时额外要求 `is_read = true`
 （未读与收藏永不删除）；`retention_scope = all` 时超期的都删，但收藏仍然保留。
 
 - 分批处理（每批 500 行）：先 `SELECT`，再把 `(feed_id, guid)` 写入 `article_tombstones`（`ON CONFLICT DO NOTHING`），
@@ -158,8 +234,8 @@ backend/
 
 | 任务 | 间隔 | 说明 |
 |---|---|---|
-| 抓取 | 设置里的 `fetch_interval`（默认 `8h`） | 读取全部订阅后交给 `FetchAll` 并发抓取；`Scheduler.UpdateFetchInterval` 支持运行时重排 |
-| 清理 | `CLEANUP_INTERVAL_MINUTES`（默认 12 小时）+ 启动 30 秒后一次 | 先校准未读数，再按设置清理；`retention_days = 0` 跳过清理（无需重启） |
+| 抓取检查 | 每分钟 | 查询 `next_fetch_at <= now` 的到期订阅（排除暂停/自动暂停/退避中），按优先级与每源 `fetch_interval` 调度并创建异步任务；`Scheduler.UpdateFetchInterval` 支持运行时重排 |
+| 清理 | `CLEANUP_INTERVAL_MINUTES`（默认 12 小时）+ 启动 30 秒后一次 | 先校准未读数，再按 `CleanupWithPolicies` 结合全局与每源保留策略清理；全局 `retention_days = 0` 且无每源覆盖时跳过（无需重启） |
 
 ### 日志、健康检查与优雅退出
 
@@ -184,7 +260,7 @@ graph TD
     L1 -->|失败| L2[记录失败次数并返回 400]
     L1 -->|成功| L3[清零失败记录, 签发 JWT]
 
-    B -->|API 操作| M[JWT 中间件校验]
+    B -->|API 操作| M[JWT / API 令牌中间件校验]
     M -->|有效| C{具体功能}
     M -->|无效/过期| M1[返回 401]
 
@@ -206,8 +282,8 @@ graph TD
     C -->|修改设置| S1[校验并写入 settings 表]
     S1 --> S2[并发数调整连接池 / 间隔重排 cron]
 
-    B -->|Cron Job| T1[读取 feeds 表]
-    T1 --> T2[并发抓取, 单源失败重试退避]
+    B -->|Cron Job| T1[每分钟查询到期 feeds 表]
+    T1 --> T2[按优先级并发抓取, 应用规则, 记录抓取历史与进度]
     T2 --> T0{在墓碑里或早于保留期?}
     T0 -->|是| T5[跳过]
     T0 -->|否| T3{文章是否存在?}
